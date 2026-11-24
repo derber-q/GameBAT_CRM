@@ -4,7 +4,7 @@
 
 Справочник исходников и метаданных схемы, без рабочих записей/ключей. Перегенерация: `.venv/Scripts/python.exe scripts/build_technical_reference.py`.
 
-## HTML-шаблоны (203)
+## HTML-шаблоны (207)
 
 ### `resource_storefront/templates/resource_storefront/_card.html`
 
@@ -198,6 +198,8 @@
 
 Именованные действия: `consignment:list`, `supplies:autocomplete`.
 
+### `templates/core/_pagination.html`
+
 ### `templates/core/_test_environment_banner.html`
 
 ### `templates/core/no_access.html`
@@ -290,7 +292,7 @@
 
 Части: `digital_prices/_manual_amount.html`.
 
-Именованные действия: `pricing:digital_prices:catalog`, `pricing:digital_prices:configuration`, `pricing:digital_prices:generate`, `pricing:digital_prices:layout`, `pricing:digital_prices:status`, `pricing:digital_prices:sync`.
+Именованные действия: `pricing:digital_prices:catalog`, `pricing:digital_prices:configuration`, `pricing:digital_prices:generate`, `pricing:digital_prices:layout`, `pricing:digital_prices:retail_terms`, `pricing:digital_prices:status`, `pricing:digital_prices:sync`.
 
 ### `templates/digital_prices/download.html`
 
@@ -316,9 +318,27 @@
 
 Именованные действия: `pricing:digital_prices:catalog`, `pricing:digital_prices:download`, `pricing:digital_prices:png`.
 
+### `templates/digital_sales/_api_financial_actions.html`
+
 ### `templates/digital_sales/_balance_chats.html`
 
 ### `templates/digital_sales/_pagination.html`
+
+### `templates/digital_sales/api_dashboard.html`
+
+Базовый шаблон: `digital_sales/base.html`.
+
+Части: `digital_sales/_pagination.html`.
+
+Именованные действия: `digital_sales:api_order`, `digital_sales:dashboard`.
+
+### `templates/digital_sales/api_order.html`
+
+Базовый шаблон: `digital_sales/base.html`.
+
+Части: `digital_sales/_api_financial_actions.html`.
+
+Именованные действия: `digital_sales:api_dashboard`, `digital_sales:api_reveal`, `digital_sales:order`.
 
 ### `templates/digital_sales/base.html`
 
@@ -338,7 +358,7 @@
 
 Части: `digital_sales/_pagination.html`.
 
-Именованные действия: `digital_sales:balance`, `digital_sales:buyer_create`, `digital_sales:buyer_edit`, `digital_sales:configuration`, `digital_sales:manual`, `digital_sales:order`, `digital_shop:dashboard`, `sales:detail`.
+Именованные действия: `digital_sales:api_dashboard`, `digital_sales:balance`, `digital_sales:buyer_create`, `digital_sales:buyer_edit`, `digital_sales:configuration`, `digital_sales:manual`, `digital_sales:order`, `digital_shop:dashboard`, `sales:detail`.
 
 ### `templates/digital_sales/form.html`
 
@@ -352,7 +372,7 @@
 
 Части: `digital_sales/_pagination.html`, `sales/_sale_label_button.html`.
 
-Именованные действия: `digital_sales:action`, `digital_sales:buyer_create`, `digital_sales:dashboard`, `digital_sales:reveal`.
+Именованные действия: `digital_sales:action`, `digital_sales:api_order`, `digital_sales:buyer_create`, `digital_sales:dashboard`, `digital_sales:reveal`.
 
 ### `templates/digital_sales/reveal.html`
 
@@ -1100,7 +1120,7 @@
 
 ### `yandex_market/templates/yandex_market/object_list_widget.html`
 
-## JavaScript и CSS (101)
+## JavaScript и CSS (104)
 
 ### `browser_extensions/avito_check/background.js`
 
@@ -1214,6 +1234,8 @@ ReSOURCE: Оформление таблиц поставщиков и состо
 
 ReSOURCE: Оформление списка рейсов/заказов. Стили не заменяют серверные учётные проверки.
 
+### `static/css/pagination.css`
+
 ### `static/css/procurement-suppliers.css`
 
 ReSOURCE: Оформление выбора предложения поставщика. Стили не заменяют серверные учётные проверки.
@@ -1314,6 +1336,10 @@ ReSOURCE: Форма передачи конкретного физическо�
 
 ReSOURCE: Предпросмотр абсолютной/относительной коррекции долга; конечный баланс берётся под серверной блокировкой.
 
+### `static/js/creditor-prepayment.js`
+
+Обязательный комментарий при уменьшении; сервер повторяет проверку.
+
 ### `static/js/customs-manifest.js`
 
 Форма остаётся на странице при ошибке: сервер получает один JSON-параметр.
@@ -1325,6 +1351,10 @@ ReSOURCE: Предпросмотр абсолютной/относительно
 ### `static/js/digital-prices.js`
 
 Сохранение строки с optimistic revision. Деньги не преобразуются в float.
+
+### `static/js/document-drafts.js`
+
+Черновики форм во вкладке. Склад, деньги и документы создаёт только сервер.
 
 ### `static/js/fbs-pricing.js`
 
@@ -1502,7 +1532,7 @@ ReSOURCE: Каталог, корзина и оформление оптовой/
 
 ReSOURCE: Оформление дизайн-токенов витрин. Стили не заменяют серверные учётные проверки.
 
-## Тесты Python/CJS и браузерные проверки (295)
+## Тесты Python/CJS и браузерные проверки (306)
 
 ### `GameBAT_CRM/test_guard.py`
 
@@ -1710,6 +1740,10 @@ ZIP проверяется и публикуется явно; файловые 
 
 ### `deployment/ci_browser_settings.py`
 
+### `deployment/test_ci_settings.py`
+
+Предварительное соединение CI не подменяет файловую тестовую SQLite.
+
 ### `deployment/test_docker_backend.py`
 
 ### `deployment/test_gateway.py`
@@ -1738,6 +1772,10 @@ ZIP проверяется и публикуется явно; файловые 
 
 Ранее загруженный EA Play и предварительная цена используют тот же шаг 50 ₽.
 
+### `digital_prices/test_order_instruction_migration.py`
+
+Исторические комплекты не получают новую рассылку при установке.
+
 ### `digital_prices/test_presentation.py`
 
 Оформление пересылаемого прайса без Telegram и рабочей БД.
@@ -1764,9 +1802,19 @@ ZIP проверяется и публикуется явно; файловые 
 
 Синтетические проверки. Рабочие ключи, сеть, склад и финансовые операции не нужны.
 
+### `digital_sales/test_api_diagnostics.py`
+
+### `digital_sales/test_api_sync.py`
+
+Гибридные закупки: документированные фикстуры, отдельная БД, фиктивный API.
+
 ### `digital_sales/test_backup.py`
 
 Полный архив проверяется восстановлением отдельной синтетической SQLite.
+
+### `digital_sales/test_balance_status.py`
+
+Текущая сверка не зависит от задержки оформления и старой разницы снимка.
 
 ### `digital_sales/test_chat_balances.py`
 
@@ -1775,6 +1823,10 @@ ZIP проверяется и публикуется явно; файловые 
 ### `digital_sales/test_customer_receipts.py`
 
 Публичные чеки: секретные поля не читаются, длинный состав не обрезается.
+
+### `digital_sales/test_customer_requests.py`
+
+Точечные проверки нового процесса: синтетические данные и подменённая сеть.
 
 ### `digital_sales/test_finance.py`
 
@@ -1993,6 +2045,10 @@ Chromium: редакция, справочник, отличие количес�
 
 Регрессии редактирования, дополнения и удаления импортных заказов.
 
+### `orders/test_order_list_loading.py`
+
+Список импортных заказов остаётся доступным при большом числе ценовых партий.
+
 ### `orders/test_product_ordering.py`
 
 Плоский порядок заказов и форм операций соответствует действующему оптовому XLSX.
@@ -2010,6 +2066,10 @@ Chromium: редакция, справочник, отличие количес�
 ### `orders/test_supplier_export.py`
 
 Экспорт одного заказа по фактическим поставщикам и сохранённым закупочным ценам.
+
+### `orders/test_supplier_trip_totals.py`
+
+Итоги скачиваемого заказа конкретному поставщику, без нулевых строк.
 
 ### `orders/test_trip_additions.py`
 
@@ -2269,6 +2329,8 @@ MV3 Chromium с подменённым Avito: форма, связь прода�
 
 ### `sales/test_avito_commission.py`
 
+### `sales/test_avito_commission_js.cjs`
+
 ### `sales/test_avito_orders.py`
 
 Заказы расширения: никаких реальных заказов, внешних API и физической печати.
@@ -2282,6 +2344,10 @@ MV3 Chromium с подменённым Avito: форма, связь прода�
 Каналы меняют видимость таблиц, сохраняя типы и исторические документы.
 
 ### `sales/test_custom_items.py`
+
+### `sales/test_customer_identity.py`
+
+Смена заказчика сохраняет учёт; подписи не заменяют историческое название.
 
 ### `sales/test_discounts_and_consignment.py`
 
@@ -2395,6 +2461,10 @@ MV3 Chromium с подменённым Avito: форма, связь прода�
 
 ### `supplies/tests.py`
 
+### `telegram_bots/test_command_menu.py`
+
+Единственная команда в кнопке Telegram; реальные запросы не выполняются.
+
 ### `telegram_bots/test_migrations.py`
 
 Расширение очереди сохраняет прежние задания и привязки; только тестовая SQLite.
@@ -2455,7 +2525,7 @@ PDF готовится отдельно от печати и хранится д
 
 Проверки на изолированной БД и подменённом API; рабочие ключи не используются.
 
-## Миграции (214)
+## Миграции (222)
 
 ### `accounts/migrations/0001_initial.py`
 
@@ -2727,6 +2797,10 @@ PDF готовится отдельно от печати и хранится д
 
 Зависимости: `[('cash', '0009_remove_cashtransaction_cash_transaction_safe_matches_type_and_more'), ('creditors', '0007_wholesale_partner_advance'), ('sales', '0038_wholesale_partner_advance'), ('warehouse', '0006_warehouse_revision'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
 
+### `creditors/migrations/0009_prepayment_decrease.py`
+
+Зависимости: `[('cash', '0009_remove_cashtransaction_cash_transaction_safe_matches_type_and_more'), ('creditors', '0008_prepayment_account'), ('sales', '0040_sale_label_print_job'), ('warehouse', '0006_warehouse_revision'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
+
 ### `crm_backups/migrations/0001_initial.py`
 
 Зависимости: `[migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
@@ -2803,6 +2877,14 @@ PDF готовится отдельно от печати и хранится д
 
 Зависимости: `[('digital_prices', '0012_buyerpricedispatch_buyerpricedispatchpage_and_more')]`.
 
+### `digital_prices/migrations/0014_retail_price_profile.py`
+
+Зависимости: `[('digital_prices', '0013_providergate_product_api_version_product_fulfillment_and_more'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
+
+### `digital_prices/migrations/0015_price_order_instructions.py`
+
+Зависимости: `[('digital_prices', '0014_retail_price_profile')]`.
+
 ### `digital_sales/migrations/0001_initial.py`
 
 Зависимости: `[('partners', '0005_partner_telegram'), ('sales', '0035_avito_browser_orders'), ('telegram_bots', '0002_staffbotjobdocument_staffbotjob_function_and_more'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
@@ -2834,6 +2916,26 @@ PDF готовится отдельно от печати и хранится д
 ### `digital_sales/migrations/0008_alter_digitalorder_source.py`
 
 Зависимости: `[('digital_sales', '0007_customer_sale_receipt')]`.
+
+### `digital_sales/migrations/0009_hybrid_supplier_purchases.py`
+
+Зависимости: `[('digital_sales', '0008_alter_digitalorder_source'), ('digital_shop', '0006_shared_group_cart'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
+
+### `digital_sales/migrations/0010_automatic_customer_price.py`
+
+Зависимости: `[('digital_sales', '0009_hybrid_supplier_purchases')]`.
+
+### `digital_sales/migrations/0011_customer_requests.py`
+
+Зависимости: `[('digital_sales', '0010_automatic_customer_price'), ('telegram_bots', '0003_digital_price_catalog'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
+
+### `digital_sales/migrations/0012_retail_request_chats.py`
+
+Зависимости: `[('digital_sales', '0011_customer_requests'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
+
+### `digital_sales/migrations/0013_retail_final_price.py`
+
+Зависимости: `[('digital_sales', '0012_retail_request_chats'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
 
 ### `digital_shop/migrations/0001_initial.py`
 
@@ -3389,7 +3491,7 @@ PDF готовится отдельно от печати и хранится д
 
 Зависимости: `[('yandex_market', '0006_offerconnection_exchange_defaults')]`.
 
-## Management commands (34)
+## Management commands (37)
 
 ### `cash/management/commands/verify_cash.py`
 
@@ -3431,6 +3533,10 @@ PDF готовится отдельно от печати и хранится д
 
 Адресная замена состава PlayBox; потенциально меняет партии и требует прямого поручения на данные.
 
+### `core/management/commands/check_runtime_schema.py`
+
+Отложенная схема выключенного модуля не мешает действующей CRM.
+
 ### `core/management/commands/initialize_local_test.py`
 
 Только синтетические пользователь/склад, без копирования рабочей базы.
@@ -3457,11 +3563,17 @@ PDF готовится отдельно от печати и хранится д
 
 Явная локальная подготовка, без запуска polling, отправок и финансовых движений.
 
+### `digital_sales/management/commands/diagnose_yanstore_purchases.py`
+
+Offline-отчёт по умолчанию; рабочий GET требует отдельного явного разрешения.
+
 ### `digital_sales/management/commands/discover_digital_chat.py`
 
 Одно чтение ожидающих событий без подтверждения offset и без вывода содержимого.
 
 ### `digital_sales/management/commands/run_telegram_digital_bot.py`
+
+### `digital_sales/management/commands/run_yanstore_purchase_sync.py`
 
 ### `integrations/management/commands/check_worker_health.py`
 

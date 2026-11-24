@@ -58,6 +58,76 @@ class PrepaymentTests(TestCase):
         with self.assertRaises(ValidationError):
             self.fund("51", money_source_type="bank", operation_key=key)
 
+    def test_decrease_requires_comment_and_balance_and_repeats_only_once(self):
+        self.fund()
+        for amount, comment in [('100', ''), ('100', '   '), ('501', 'Корректировка')]:
+            with self.subTest(amount=amount, comment=comment), self.assertRaises(ValidationError):
+                self.fund(amount, decrease=True, money_source_type='offset', comment=comment)
+        self.assertEqual(self.balances(), (Decimal('0'), Decimal('500')))
+        key = uuid.uuid4()
+        first = self.fund('120.25', decrease=True, money_source_type='offset',
+                          comment='Исправление ошибочного пополнения', operation_key=key)
+        second = self.fund('120.25', decrease=True, money_source_type='offset',
+                           comment='Исправление ошибочного пополнения', operation_key=key)
+        self.assertEqual(first.pk, second.pk)
+        self.assertEqual((first.kind, first.delta), ('decrease', Decimal('-120.25')))
+        self.assertEqual(self.balances(), (Decimal('0'), Decimal('379.75')))
+        self.assertFalse(CashTransaction.objects.exists())
+        from sales.partner_statistics import financial_operations
+        correction, = [row for row in financial_operations({'partner': self.partner}, [])
+                       if row.kind == 'Уменьшение предоплаты']
+        self.assertEqual(correction.actual_money, Decimal('0'))
+        with self.assertRaises(ValidationError):
+            self.fund('120.25', operation_key=key, comment='Другая операция')
+        with self.assertRaises(ValidationError):
+            self.fund('1', decrease=True, transfer=True, comment='Недопустимый перенос')
+
+    def test_decrease_returns_cash_or_safe_only_when_selected(self):
+        for source in ('cash', 'safe', 'bank'):
+            with self.subTest(source=source):
+                self.fund('50', money_source_type=source)
+                entry = self.fund('20', decrease=True, money_source_type=source, comment='Возврат предоплаты')
+                self.assertEqual(bool(entry.cash_transaction_id), source != 'bank')
+        self.assertEqual(self.balances(), (Decimal('0'), Decimal('90')))
+        self.warehouse.cash_register.refresh_from_db()
+        self.warehouse.safe.refresh_from_db()
+        self.assertEqual(self.warehouse.cash_register.balance, Decimal('30'))
+        self.assertEqual(self.warehouse.safe.balance, Decimal('30'))
+        from sales.partner_statistics import financial_operations
+        operations = financial_operations({'partner': self.partner}, [])
+        self.assertEqual(sum(row.actual_money for row in operations), Decimal('90'))
+
+    def test_decrease_rolls_back_if_selected_cash_has_insufficient_balance(self):
+        from cash.services import collect_cash
+        self.fund('100', money_source_type='cash')
+        collect_cash(actor=self.actor, warehouse_id=self.warehouse.pk, amount='90', comment='Инкассация')
+        with self.assertRaises(ValidationError):
+            self.fund('20', decrease=True, money_source_type='cash', comment='Возврат')
+        self.assertEqual(self.balances(), (Decimal('0'), Decimal('100')))
+        self.assertEqual(PrepaymentTransaction.objects.count(), 1)
+        self.warehouse.cash_register.refresh_from_db()
+        self.assertEqual(self.warehouse.cash_register.balance, Decimal('10'))
+
+    def test_decrease_form_requires_comment_and_keeps_operation_history(self):
+        self.fund()
+        self.client.force_login(self.actor)
+        url = reverse('creditors:prepayment', args=[self.partner.creditor_id])
+        self.assertContains(self.client.get(url), 'Уменьшить')
+        data = dict(warehouse=self.warehouse.pk, amount='75', direction='decrease',
+                    money_source_type='offset', operation_key=str(uuid.uuid4()), comment='')
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('comment', response.context['form'].errors)
+        self.assertEqual(self.balances()[1], Decimal('500'))
+        response = self.client.post(url, {**data, 'comment': 'Сверка предоплаты'})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.balances()[1], Decimal('425'))
+        operation = PrepaymentTransaction.objects.get(kind='decrease')
+        self.assertEqual(operation.comment, 'Сверка предоплаты')
+        self.assertEqual(operation.actor, self.actor)
+        self.assertContains(self.client.get(reverse('creditors:detail', args=[self.partner.creditor_id])),
+                            'Сверка предоплаты')
+
     def test_transfer_only_negative_available_debt_without_cash(self):
         adjust_creditor_debt(actor=self.actor, creditor_id=self.partner.creditor_id,
             warehouse_id=self.warehouse.pk, new_debt="-1000", money_source_type="offset", comment="Исходный долг")

@@ -8,7 +8,7 @@ from .worker import run_polling
 
 @override_settings(GAMEBAT_ENV='local_live')
 class PollingRecoveryTests(SimpleTestCase):
-    def run_worker(self, client, stop, *, reply=None):
+    def run_worker(self, client, stop, *, reply=None, menu_error=None):
         bot = SimpleNamespace(username='SyntheticBot', next_update_id=1)
         health = Mock()
         with patch('telegram_bots.worker.require_live_operation'), \
@@ -17,6 +17,7 @@ class PollingRecoveryTests(SimpleTestCase):
                 patch('telegram_bots.worker.recover_interrupted', return_value=[]), \
                 patch('telegram_bots.worker.notify_recovered_jobs'), \
                 patch('telegram_bots.worker._initialize_connection', return_value=True), \
+                patch('telegram_bots.command_menu.configure_command_menu', side_effect=menu_error), \
                 patch('telegram_bots.worker.StaffBot.objects.get', return_value=bot), \
                 patch('digital_sales.models.Notification.objects.filter', return_value=[]), \
                 patch('telegram_bots.worker.threading.Thread') as thread, \
@@ -27,6 +28,20 @@ class PollingRecoveryTests(SimpleTestCase):
             thread.return_value.is_alive.return_value = True
             run_polling(1, 'synthetic-owner', stop, client_factory=lambda _: client, health=health)
         return health, receipts
+
+    def test_menu_configuration_failure_does_not_block_polling(self):
+        stop = Mock()
+        stopped = False
+        stop.is_set.side_effect = lambda: stopped
+        def api(method, data):
+            nonlocal stopped
+            self.assertEqual(method, 'getUpdates')
+            stopped = True
+            return []
+        client = Mock()
+        client.call.side_effect = api
+        self.run_worker(client, stop, menu_error=TelegramError('timeout', method='setMyCommands'))
+        client.call.assert_called_once()
 
     def test_three_server_refusals_do_not_permanently_disable_polling(self):
         stop = Mock()

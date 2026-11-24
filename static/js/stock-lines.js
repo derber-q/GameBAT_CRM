@@ -2,6 +2,7 @@
 (() => {
   "use strict";
   document.querySelectorAll(".stock-lines-form").forEach((form) => {
+    const draft = window.GameBAT.documentDrafts?.begin(form);
     const body = form.querySelector(".stock-lines");
     const addButtons = form.querySelectorAll(".add-stock-line");
     const add = addButtons[0];
@@ -25,7 +26,7 @@
       addConsignmentButtons.push(button);
     });
     const initialNode = form.dataset.initialItemsId ? document.getElementById(form.dataset.initialItemsId) : null;
-    const initial = initialNode ? JSON.parse(initialNode.textContent) : [];
+    const initial = draft?.saved ? draft.saved.rows : initialNode ? JSON.parse(initialNode.textContent) : [];
     const fixedComposition = form.dataset.fixedComposition === 'true';
     const tripEditable = form.dataset.tripEditable === 'true';
     const tripArrival = form.dataset.tripArrival === 'true';
@@ -372,6 +373,7 @@
       let total = 0n;
       let totalUnits = 0n;
       let totalCommission = 0n;
+      const commissionRows = [];
       const selectedQuantities = new Map();
       if (showSaleInventory) {
         body.querySelectorAll("tr").forEach((row) => {
@@ -399,7 +401,7 @@
         if (selectedProduct && row.dataset.systemKind !== 'EXPENSE') totalUnits += quantity;
         const basePrice = selectedBasePrice(row);
         const price = selectedPrice(row);
-        const priceOutput = row.querySelector("[data-unit-price]");
+        const priceOutput = row.querySelector("td[data-unit-price]");
         const lineOutput = row.querySelector("[data-line-total]");
         if (priceOutput) priceOutput.textContent = basePrice !== null ? `${formatMoney(basePrice)} ₽` : "—";
         const lineTotal = price !== null && quantity > 0n ? price * quantity : 0n;
@@ -407,14 +409,9 @@
         const commissionFlag = row.querySelector("[data-avito-commission-flag]");
         const commissionPreview = row.querySelector("[data-avito-commission-preview]");
         const commissionEnabled = isAvitoSale() && Boolean(commissionFlag);
-        const roundedCommission = (lineTotal + 100n) / 200n;
-        const commission = commissionEnabled && price !== null && quantity > 0n
-          ? (roundedCommission > 100n ? roundedCommission : 100n) : 0n;
-        totalCommission += commission;
+        commissionRows.push({ lineTotal, preview: commissionPreview,
+          enabled: commissionEnabled && price !== null && quantity > 0n });
         if (commissionFlag) commissionFlag.value = commissionEnabled ? "1" : "0";
-        if (commissionPreview) {
-          commissionPreview.textContent = `${formatMoney(commission)} ₽`;
-        }
         total += lineTotal;
         if (showSaleInventory) {
           const stockOutput = row.querySelector("[data-warehouse-stock]");
@@ -442,10 +439,22 @@
           if (quantityInput) quantityInput.setCustomValidity(overStock ? `На выбранном складе доступно только ${stock} шт.` : "");
         }
       });
+      const received = receivedInput && !receivedInput.disabled ? cents(receivedInput.value) : null;
+      const extra = isAvitoSale() && received !== null && received > total ? received - total : 0n;
+      const enabledRows = commissionRows.filter(row => row.enabled);
+      const baseTotal = enabledRows.reduce((sum, row) => sum + row.lineTotal, 0n);
+      commissionRows.forEach(row => {
+        const share = !row.enabled || !enabledRows.length ? 0n : baseTotal > 0n
+          ? extra * row.lineTotal / baseTotal : extra / BigInt(enabledRows.length);
+        const rounded = ((row.lineTotal + share) / 20000n) * 100n;
+        const commission = row.enabled ? (rounded > 100n ? rounded : 100n) : 0n;
+        totalCommission += commission;
+        if (row.preview) row.preview.textContent = `${formatMoney(commission)} ₽`;
+      });
       if (totalOutput) totalOutput.textContent = `${formatMoney(total)} ₽`;
       if (unitsOutput) unitsOutput.textContent = `${wholeMoney.format(totalUnits)} шт.`;
       if (commissionOutput) commissionOutput.textContent = `${formatMoney(totalCommission)} ₽`;
-      if (netTotalOutput) netTotalOutput.textContent = `${formatMoney(total - totalCommission)} ₽`;
+      if (netTotalOutput) netTotalOutput.textContent = `${formatMoney(total + extra - totalCommission)} ₽`;
     }
 
     function applyInventory(row, result) {
@@ -537,6 +546,7 @@
       if (value.consignment) { addConsignmentLine(value); return; }
       if (!allowMode("normal")) return;
       const row = document.createElement("tr");
+      row.documentDraftValue = value;
       const productCell = document.createElement("td");
       if (tripArrival) row.dataset.tripSource = value.origin === 'trip' ? 'trip' : 'warehouse';
       const wrap = document.createElement("div");
@@ -662,6 +672,7 @@
         priceTypeInput,
         fixedPriceType: form.dataset.fixedPriceType,
         onSelect: (result, metadata = {}) => {
+          row.documentDraftValue = result ? {unit_cost: result.cost, cusa_ppsa_code: result.cusa_ppsa_code} : {};
           if (tripEditable && result?.type === 'system') {
             if (metadata.exactBarcode) void window.GameBAT.playBarcodeFeedback?.(false);
             type.value = ''; id.value = ''; search.value = '';
@@ -848,7 +859,8 @@
     if (warehouseInput) warehouseInput.addEventListener("change", refreshInventory);
     if (customerInput) customerInput.addEventListener('change', () => { syncConsignmentAccess(); syncPrepaymentChoice(); });
     if (saleTypeInput) saleTypeInput.addEventListener('change', syncPrepaymentChoice);
-    if (paymentInput) paymentInput.addEventListener("change", syncCashReceivedVisibility);
+    if (paymentInput) paymentInput.addEventListener("change", recalculate);
+    if (receivedInput) receivedInput.addEventListener("input", recalculate);
     form.addEventListener("submit", (event) => {
       const productRows = [...body.querySelectorAll("tr")].filter((row) => (
         !row.classList.contains("sale-custom-line") && !row.classList.contains("sale-consignment-line")
@@ -897,9 +909,12 @@
       }
     });
     syncPriceType();
-    (initial.length ? initial : [{}]).forEach(addLine);
+    (draft?.saved ? initial : initial.length ? initial : [{}]).forEach(addLine);
     syncConsignmentAccess();
     syncPrepaymentChoice();
+    if (draft?.saved) [...body.querySelectorAll('tr')].forEach((row, index) => {
+      window.GameBAT.documentDrafts.restore(row, initial[index]?.draft_controls);
+    });
     if (tripEditable) {
       form.querySelectorAll('.add-custom-line, .add-consignment-line').forEach(node => { node.hidden = true; });
     }
@@ -911,5 +926,23 @@
     syncCommissionVisibility();
     recalculate();
     refreshInventory();
+    draft?.activate(() => ({rows: [...body.querySelectorAll('tr')].map(row => {
+      const field = name => row.querySelector(`[name="${name}"]`)?.value || '';
+      const raw = {draft_controls: window.GameBAT.documentDrafts.snapshot(row)};
+      if (row.classList.contains('sale-custom-line')) return {...raw, custom: true,
+        name: field('custom_name'), system_kind: field('custom_system_kind'),
+        unit_price: field('custom_unit_price'), unit_discount: field('custom_unit_discount'),
+        unit_cost: field('custom_unit_cost'), quantity: field('custom_quantity')};
+      if (row.classList.contains('sale-consignment-line')) return {...raw, consignment: true,
+        product_kind: field('consignment_product_type'), stock_id: field('consignment_stock_id'),
+        quantity: field('consignment_quantity'), partner_id: customerInput?.value,
+        label: row.querySelector('select')?.selectedOptions[0]?.textContent,
+        unit_price: row.dataset.fixedUnitPrice};
+      return {...row.documentDraftValue, ...raw, product_type: field('product_type'),
+        product_id: field('product_id'), label: row.querySelector('[data-product-search]')?.value,
+        quantity: field('quantity'), unit_discount: field('unit_discount'), line_note: field('line_note'),
+        item_id: field('item_id'), trip_row: field('trip_row'), origin: row.dataset.tripSource,
+        prices: JSON.parse(row.dataset.prices || '{}'), unit_price: row.dataset.fixedUnitPrice};
+    })}));
   });
 })();

@@ -4,7 +4,7 @@
 
 Справочник исходников и метаданных схемы, без рабочих записей/ключей. Перегенерация: `.venv/Scripts/python.exe scripts/build_technical_reference.py`.
 
-Записей URL: **353**.
+Записей URL: **357**.
 
 Admin свёрнут в один вход. URL включает HTML, JSON, команды и файлы; не каждый маршрут является страницей. Проверки внутри сервиса/формы дополняют показанные декораторы.
 
@@ -72,13 +72,45 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Декораторы: `require_GET`; `permission_required_any('wholesale_bot.manage_wholesale_customers')`.
 
+## `/crm/digital/external/`
+
+Имя: `digital_sales:api_dashboard`.
+
+Обработчик: `digital_sales.api_views.dashboard`.
+
+Исходник: `digital_sales/api_views.py:22`.
+
+Декораторы: `never_cache`; `permission_required_all('digital_sales.view_digital_sales', 'digital_sales.view_digital_reconciliation')`; `require_http_methods(['GET', 'POST'])`.
+
+Прямые шаблоны: `digital_sales/api_dashboard.html`.
+
+## `/crm/digital/external/<int:pk>/`
+
+Имя: `digital_sales:api_order`.
+
+Обработчик: `digital_sales.api_views.detail`.
+
+Исходник: `digital_sales/api_views.py:55`.
+
+Декораторы: `never_cache`; `permission_required_all('digital_sales.view_digital_sales', 'digital_sales.view_digital_reconciliation')`; `require_http_methods(['GET', 'POST'])`.
+
+## `/crm/digital/external/results/<int:pk>/`
+
+Имя: `digital_sales:api_reveal`.
+
+Обработчик: `digital_sales.api_views.reveal_result`.
+
+Исходник: `digital_sales/api_views.py:113`.
+
+Декораторы: `never_cache`; `require_POST`; `permission_required_all('digital_sales.view_digital_sales', 'digital_sales.view_digital_reconciliation', 'digital_sales.view_digital_secrets')`; `sensitive_variables()`.
+
 ## `/crm/digital/`
 
 Имя: `digital_sales:dashboard`.
 
 Обработчик: `digital_sales.views.dashboard`.
 
-Исходник: `digital_sales/views.py:36`.
+Исходник: `digital_sales/views.py:37`.
 
 Декораторы: `permission_required_all('digital_sales.view_digital_sales')`; `never_cache`; `require_http_methods(['GET'])`.
 
@@ -90,7 +122,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_sales.views.buyer_edit`.
 
-Исходник: `digital_sales/views.py:72`.
+Исходник: `digital_sales/views.py:73`.
 
 Декораторы: `permission_required_all('digital_sales.manage_digital_buyers')`; `never_cache`; `require_http_methods(['GET', 'POST'])`.
 
@@ -102,7 +134,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_sales.views.buyer_edit`.
 
-Исходник: `digital_sales/views.py:72`.
+Исходник: `digital_sales/views.py:73`.
 
 Декораторы: `permission_required_all('digital_sales.manage_digital_buyers')`; `never_cache`; `require_http_methods(['GET', 'POST'])`.
 
@@ -114,7 +146,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_sales.views.balance`.
 
-Исходник: `digital_sales/views.py:87`.
+Исходник: `digital_sales/views.py:88`.
 
 Декораторы: `permission_required_all('digital_sales.view_digital_sales')`; `never_cache`; `require_http_methods(['GET', 'POST'])`.
 
@@ -126,7 +158,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_sales.views.manual`.
 
-Исходник: `digital_sales/views.py:108`.
+Исходник: `digital_sales/views.py:109`.
 
 Декораторы: `sensitive_post_parameters('secret')`; `sensitive_variables()`; `permission_required_all('digital_sales.create_digital_sales', 'sales.create_sale')`; `never_cache`; `require_http_methods(['GET', 'POST'])`.
 
@@ -138,7 +170,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_sales.views.configuration`.
 
-Исходник: `digital_sales/views.py:251`.
+Исходник: `digital_sales/views.py:255`.
 
 Декораторы: `permission_required_all('digital_sales.configure_digital_bot')`; `never_cache`; `require_http_methods(['GET', 'POST'])`.
 
@@ -150,7 +182,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_sales.views.order_detail`.
 
-Исходник: `digital_sales/views.py:131`.
+Исходник: `digital_sales/views.py:132`.
 
 Декораторы: `permission_required_all('digital_sales.view_digital_sales')`; `never_cache`; `require_http_methods(['GET', 'POST'])`.
 
@@ -162,7 +194,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_sales.views.order_action`.
 
-Исходник: `digital_sales/views.py:158`.
+Исходник: `digital_sales/views.py:162`.
 
 Декораторы: `sensitive_post_parameters('secret')`; `sensitive_variables()`; `permission_required_all('digital_sales.view_digital_sales')`; `require_POST`.
 
@@ -172,7 +204,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_sales.views.reveal`.
 
-Исходник: `digital_sales/views.py:217`.
+Исходник: `digital_sales/views.py:221`.
 
 Декораторы: `sensitive_variables()`; `permission_required_all('digital_sales.view_digital_sales', 'digital_sales.view_digital_secrets')`; `never_cache`; `require_POST`.
 
@@ -184,7 +216,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_sales.views.download`.
 
-Исходник: `digital_sales/views.py:232`.
+Исходник: `digital_sales/views.py:236`.
 
 Декораторы: `sensitive_variables()`; `permission_required_all('digital_sales.view_digital_sales', 'digital_sales.view_digital_secrets')`; `never_cache`; `require_POST`.
 
@@ -806,7 +838,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_list`.
 
-Исходник: `supplies/views.py:41`.
+Исходник: `supplies/views.py:43`.
 
 Декораторы: `permission_required('supplies.view_supply', raise_exception=True)`.
 
@@ -818,7 +850,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_create`.
 
-Исходник: `supplies/views.py:183`.
+Исходник: `supplies/views.py:185`.
 
 Декораторы: `permission_required('supplies.add_supply', raise_exception=True)`.
 
@@ -830,7 +862,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.product_autocomplete`.
 
-Исходник: `supplies/views.py:547`.
+Исходник: `supplies/views.py:551`.
 
 Декораторы: `permission_required_any('supplies.add_supply', 'supplies.edit_accepted_supply', 'consignment.transfer_stock', 'consignment.return_stock', 'warehouse.create_transfer', 'sales.create_sale', 'sales.edit_unpaid_postpay_sale')`.
 
@@ -840,7 +872,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_product_weight`.
 
-Исходник: `supplies/views.py:746`.
+Исходник: `supplies/views.py:750`.
 
 Декораторы: `require_POST`; `permission_required_any('supplies.add_supply', 'supplies.edit_accepted_supply')`.
 
@@ -850,7 +882,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_product_codes`.
 
-Исходник: `supplies/views.py:735`.
+Исходник: `supplies/views.py:739`.
 
 Декораторы: `require_POST`; `permission_required_any('supplies.add_supply', 'supplies.edit_accepted_supply')`.
 
@@ -860,7 +892,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_product_barcode`.
 
-Исходник: `supplies/views.py:770`.
+Исходник: `supplies/views.py:774`.
 
 Декораторы: `require_POST`; `permission_required('supplies.add_supply', raise_exception=True)`.
 
@@ -870,7 +902,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_cancel`.
 
-Исходник: `supplies/views.py:527`.
+Исходник: `supplies/views.py:531`.
 
 Декораторы: `require_POST`; `permission_required('supplies.cancel_supply', raise_exception=True)`.
 
@@ -880,7 +912,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_edit`.
 
-Исходник: `supplies/views.py:225`.
+Исходник: `supplies/views.py:229`.
 
 Декораторы: `permission_required_any('supplies.add_supply', 'supplies.edit_accepted_supply')`.
 
@@ -892,7 +924,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_price_review`.
 
-Исходник: `supplies/views.py:359`.
+Исходник: `supplies/views.py:363`.
 
 Декораторы: `permission_required('supplies.add_supply', raise_exception=True)`.
 
@@ -904,7 +936,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_finalization`.
 
-Исходник: `supplies/views.py:427`.
+Исходник: `supplies/views.py:431`.
 
 Декораторы: `permission_required('supplies.finalize_supply', raise_exception=True)`.
 
@@ -916,7 +948,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_finalization_auto`.
 
-Исходник: `supplies/views.py:463`.
+Исходник: `supplies/views.py:467`.
 
 Декораторы: `require_POST`; `permission_required('supplies.finalize_supply', raise_exception=True)`.
 
@@ -926,7 +958,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_revision_detail`.
 
-Исходник: `supplies/views.py:497`.
+Исходник: `supplies/views.py:501`.
 
 Декораторы: `permission_required('supplies.view_supply', raise_exception=True)`.
 
@@ -938,7 +970,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `supplies.views.supply_detail`.
 
-Исходник: `supplies/views.py:290`.
+Исходник: `supplies/views.py:294`.
 
 Декораторы: `permission_required('supplies.view_supply', raise_exception=True)`.
 
@@ -1084,7 +1116,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.catalog`.
 
-Исходник: `digital_prices/views.py:46`.
+Исходник: `digital_prices/views.py:49`.
 
 Декораторы: `never_cache`; `permission_required_any('digital_prices.view_catalog', 'digital_prices.download_prices')`.
 
@@ -1096,9 +1128,19 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.sync`.
 
-Исходник: `digital_prices/views.py:151`.
+Исходник: `digital_prices/views.py:174`.
 
 Декораторы: `require_POST`; `permission_required_all('digital_prices.sync_catalog')`.
+
+## `/crm/pricing/digital/retail/terms/`
+
+Имя: `pricing:digital_prices:retail_terms`.
+
+Обработчик: `digital_prices.views.retail_terms`.
+
+Исходник: `digital_prices/views.py:85`.
+
+Декораторы: `require_POST`; `permission_required_all('digital_prices.edit_markup', 'digital_prices.view_cost')`.
 
 ## `/crm/pricing/digital/manual/`
 
@@ -1106,7 +1148,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.manual`.
 
-Исходник: `digital_prices/views.py:78`.
+Исходник: `digital_prices/views.py:101`.
 
 Декораторы: `never_cache`; `permission_required_all('digital_prices.edit_manual_prices')`; `require_http_methods(['GET', 'POST'])`.
 
@@ -1118,7 +1160,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.manual_amounts`.
 
-Исходник: `digital_prices/views.py:133`.
+Исходник: `digital_prices/views.py:156`.
 
 Декораторы: `require_POST`; `never_cache`; `permission_required_any('digital_prices.edit_markup', 'digital_prices.edit_cost')`.
 
@@ -1128,7 +1170,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.status`.
 
-Исходник: `digital_prices/views.py:104`.
+Исходник: `digital_prices/views.py:127`.
 
 Декораторы: `never_cache`; `permission_required_all('digital_prices.view_catalog')`.
 
@@ -1138,7 +1180,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.configuration`.
 
-Исходник: `digital_prices/views.py:180`.
+Исходник: `digital_prices/views.py:203`.
 
 Декораторы: `never_cache`; `sensitive_post_parameters('api_key')`; `permission_required_all('digital_prices.configure_integration')`; `require_http_methods(['GET', 'POST'])`.
 
@@ -1150,7 +1192,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.markup`.
 
-Исходник: `digital_prices/views.py:114`.
+Исходник: `digital_prices/views.py:137`.
 
 Декораторы: `require_POST`; `never_cache`; `permission_required_all('digital_prices.edit_markup')`.
 
@@ -1160,7 +1202,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.layout`.
 
-Исходник: `digital_prices/views.py:164`.
+Исходник: `digital_prices/views.py:187`.
 
 Декораторы: `never_cache`; `permission_required_all('digital_prices.edit_layout')`; `require_http_methods(['GET', 'POST'])`.
 
@@ -1172,7 +1214,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.generate`.
 
-Исходник: `digital_prices/views.py:198`.
+Исходник: `digital_prices/views.py:221`.
 
 Декораторы: `require_POST`; `permission_required_all('digital_prices.download_prices')`.
 
@@ -1182,7 +1224,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.preview`.
 
-Исходник: `digital_prices/views.py:211`.
+Исходник: `digital_prices/views.py:234`.
 
 Декораторы: `never_cache`; `permission_required_all('digital_prices.download_prices')`.
 
@@ -1194,7 +1236,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.png`.
 
-Исходник: `digital_prices/views.py:219`.
+Исходник: `digital_prices/views.py:243`.
 
 Декораторы: `never_cache`; `permission_required_all('digital_prices.download_prices')`.
 
@@ -1204,7 +1246,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `digital_prices.views.download`.
 
-Исходник: `digital_prices/views.py:229`.
+Исходник: `digital_prices/views.py:253`.
 
 Декораторы: `never_cache`; `permission_required_all('digital_prices.download_prices')`.
 
@@ -1572,7 +1614,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.avito_order_views.bridge`.
 
-Исходник: `sales/avito_order_views.py:19`.
+Исходник: `sales/avito_order_views.py:20`.
 
 Декораторы: `never_cache`; `permission_required_any('sales.create_sale')`; `require_http_methods(['GET', 'POST'])`.
 
@@ -1584,7 +1626,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.avito_order_views.create`.
 
-Исходник: `sales/avito_order_views.py:69`.
+Исходник: `sales/avito_order_views.py:70`.
 
 Декораторы: `permission_required_any('sales.create_sale')`.
 
@@ -1606,7 +1648,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_list`.
 
-Исходник: `sales/views.py:167`.
+Исходник: `sales/views.py:168`.
 
 Декораторы: `permission_required_any('sales.view_sales')`.
 
@@ -1616,7 +1658,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_list`.
 
-Исходник: `sales/views.py:167`.
+Исходник: `sales/views.py:168`.
 
 Декораторы: `permission_required_any('sales.view_sales')`.
 
@@ -1626,7 +1668,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_completed_list`.
 
-Исходник: `sales/views.py:179`.
+Исходник: `sales/views.py:180`.
 
 Декораторы: `permission_required_all('sales.view_sales', 'sales.view_completed_sales')`.
 
@@ -1636,7 +1678,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_cancelled_list`.
 
-Исходник: `sales/views.py:184`.
+Исходник: `sales/views.py:185`.
 
 Декораторы: `permission_required_any('sales.view_sales')`.
 
@@ -1678,7 +1720,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_inline_status`.
 
-Исходник: `sales/views.py:204`.
+Исходник: `sales/views.py:205`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.view_sales')`.
 
@@ -1758,7 +1800,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_create`.
 
-Исходник: `sales/views.py:244`.
+Исходник: `sales/views.py:245`.
 
 Декораторы: `permission_required_any('sales.create_sale')`.
 
@@ -1770,7 +1812,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_wholesale_import`.
 
-Исходник: `sales/views.py:317`.
+Исходник: `sales/views.py:321`.
 
 Декораторы: `permission_required_all('sales.create_sale', 'sales.import_wholesale_price')`.
 
@@ -1782,7 +1824,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_detail`.
 
-Исходник: `sales/views.py:349`.
+Исходник: `sales/views.py:353`.
 
 Декораторы: `permission_required_any('sales.view_sale_detail')`.
 
@@ -1794,7 +1836,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_invoice`.
 
-Исходник: `sales/views.py:430`.
+Исходник: `sales/views.py:434`.
 
 Декораторы: `require_GET`; `permission_required_any('sales.view_sale_detail')`.
 
@@ -1804,7 +1846,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_edit`.
 
-Исходник: `sales/views.py:448`.
+Исходник: `sales/views.py:452`.
 
 Декораторы: `permission_required_any('sales.edit_unpaid_postpay_sale')`.
 
@@ -1816,7 +1858,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_advance`.
 
-Исходник: `sales/views.py:504`.
+Исходник: `sales/views.py:508`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.advance_order_status')`.
 
@@ -1826,7 +1868,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_payment_method`.
 
-Исходник: `sales/views.py:517`.
+Исходник: `sales/views.py:521`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.mark_sale_paid')`.
 
@@ -1836,7 +1878,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_mark_paid`.
 
-Исходник: `sales/views.py:530`.
+Исходник: `sales/views.py:534`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.mark_sale_paid')`.
 
@@ -1846,7 +1888,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_note_update`.
 
-Исходник: `sales/views.py:557`.
+Исходник: `sales/views.py:561`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.change_sale')`.
 
@@ -1856,7 +1898,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `sales.views.sale_cancel`.
 
-Исходник: `sales/views.py:572`.
+Исходник: `sales/views.py:576`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.cancel_sale')`.
 
@@ -1958,7 +2000,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.arrival_views.update_arrival`.
 
-Исходник: `orders/arrival_views.py:46`.
+Исходник: `orders/arrival_views.py:47`.
 
 Декораторы: `require_POST`; `permission_required_any('orders.generate_supplier_orders')`.
 
@@ -1968,7 +2010,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.arrival_views.finalization`.
 
-Исходник: `orders/arrival_views.py:221`.
+Исходник: `orders/arrival_views.py:225`.
 
 Декораторы: `require_http_methods(['GET', 'POST'])`; `permission_required_any('supplies.finalize_supply')`.
 
@@ -1980,7 +2022,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.arrival_views.finalization_auto`.
 
-Исходник: `orders/arrival_views.py:246`.
+Исходник: `orders/arrival_views.py:250`.
 
 Декораторы: `require_POST`; `permission_required_any('supplies.finalize_supply')`.
 
@@ -1990,7 +2032,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.arrival_views.post_supply`.
 
-Исходник: `orders/arrival_views.py:265`.
+Исходник: `orders/arrival_views.py:269`.
 
 Декораторы: `require_POST`; `permission_required_any('supplies.add_supply')`.
 
@@ -2000,7 +2042,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.arrival_views.receipt`.
 
-Исходник: `orders/arrival_views.py:107`.
+Исходник: `orders/arrival_views.py:108`.
 
 Декораторы: `require_http_methods(['GET', 'POST'])`; `permission_required_any('orders.view_order_detail')`.
 
@@ -2054,7 +2096,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_list`.
 
-Исходник: `orders/views.py:74`.
+Исходник: `orders/views.py:80`.
 
 Декораторы: `require_GET`; `permission_required_any('orders.view_orders')`.
 
@@ -2066,7 +2108,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_upload`.
 
-Исходник: `orders/views.py:125`.
+Исходник: `orders/views.py:131`.
 
 Декораторы: `permission_required_any('orders.create_order')`.
 
@@ -2102,7 +2144,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_preview`.
 
-Исходник: `orders/views.py:197`.
+Исходник: `orders/views.py:203`.
 
 Декораторы: `permission_required_any('orders.create_order')`.
 
@@ -2114,7 +2156,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_detail`.
 
-Исходник: `orders/views.py:252`.
+Исходник: `orders/views.py:258`.
 
 Декораторы: `require_GET`; `permission_required_any('orders.view_order_detail')`.
 
@@ -2126,7 +2168,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_delete_unassigned`.
 
-Исходник: `orders/views.py:327`.
+Исходник: `orders/views.py:333`.
 
 Декораторы: `require_POST`; `permission_required_any('orders.edit_created_order')`.
 
@@ -2136,7 +2178,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_export`.
 
-Исходник: `orders/views.py:150`.
+Исходник: `orders/views.py:156`.
 
 Декораторы: `never_cache`; `require_GET`; `permission_required_any('orders.view_order_detail')`.
 
@@ -2146,7 +2188,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_suppliers_export`.
 
-Исходник: `orders/views.py:167`.
+Исходник: `orders/views.py:173`.
 
 Декораторы: `never_cache`; `require_GET`; `permission_required_all('orders.view_order_detail', 'price.view_supplier_prices')`.
 
@@ -2156,7 +2198,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_edit`.
 
-Исходник: `orders/views.py:339`.
+Исходник: `orders/views.py:345`.
 
 Декораторы: `permission_required_any('orders.edit_created_order')`.
 
@@ -2168,7 +2210,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_add_items`.
 
-Исходник: `orders/views.py:394`.
+Исходник: `orders/views.py:400`.
 
 Декораторы: `require_http_methods(['GET', 'POST'])`; `permission_required_any('orders.edit_created_order')`.
 
@@ -2214,7 +2256,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_confirm`.
 
-Исходник: `orders/views.py:435`.
+Исходник: `orders/views.py:441`.
 
 Декораторы: `require_POST`; `permission_required_any('orders.confirm_order')`.
 
@@ -2224,7 +2266,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_start_receiving`.
 
-Исходник: `orders/views.py:457`.
+Исходник: `orders/views.py:463`.
 
 Декораторы: `require_POST`; `permission_required_any('orders.start_receiving')`.
 
@@ -2234,7 +2276,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_adjust`.
 
-Исходник: `orders/views.py:473`.
+Исходник: `orders/views.py:479`.
 
 Декораторы: `permission_required_any('orders.edit_receiving_order')`.
 
@@ -2246,7 +2288,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.order_complete`.
 
-Исходник: `orders/views.py:497`.
+Исходник: `orders/views.py:503`.
 
 Декораторы: `require_POST`; `permission_required_any('orders.complete_order')`.
 
@@ -2256,7 +2298,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.supplier_batch_create`.
 
-Исходник: `orders/views.py:523`.
+Исходник: `orders/views.py:529`.
 
 Декораторы: `require_POST`; `permission_required_all('orders.generate_supplier_orders', 'partners.view_supplier_details', 'orders.edit_created_order', 'price.view_supplier_prices')`.
 
@@ -2266,7 +2308,7 @@ Admin свёрнут в один вход. URL включает HTML, JSON, ко
 
 Обработчик: `orders.views.supplier_batch_detail`.
 
-Исходник: `orders/views.py:530`.
+Исходник: `orders/views.py:536`.
 
 Декораторы: `require_GET`; `permission_required_all('orders.generate_supplier_orders', 'partners.view_supplier_details')`.
 

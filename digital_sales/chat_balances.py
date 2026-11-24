@@ -9,14 +9,14 @@ from django.utils import timezone
 from telegram_bots.access import check_access, BotDenied
 from telegram_bots.client import TelegramError
 from telegram_bots.models import StaffBotAccess
+from .presentation import balance_amount
 from .models import (Buyer, BuyerBalanceChat, BalanceChatCommand, BalanceChatPublication,
                      AuditEvent, DigitalBot, Supplier)
 
 
 def balance_text(amount, at):
-    signed = f'{amount:+,.2f}'.replace(',', ' ').replace('.', ',')
     date = timezone.localtime(at, ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y %H:%M')
-    return f'Текущий баланс на {date}: {signed} ₽'
+    return f'Текущий баланс на {date}:\n{balance_amount(amount)}'
 
 
 def enqueue_balance(buyer, *, event):
@@ -111,6 +111,7 @@ def process_command(client, bot_id):
             actor = _staff(command.sender_id)
             command = BalanceChatCommand.objects.select_for_update().get(pk=command.pk)
             chat = BuyerBalanceChat.objects.select_for_update().get(pk=command.chat_id)
+            if chat.is_retail: raise TelegramError('retail_chat_no_wallet')
             buyer = Buyer.objects.select_for_update().get(pk=command.buyer_id_requested)
             if (chat.buyer_id not in (None, buyer.pk) or BuyerBalanceChat.objects.filter(buyer=buyer).exclude(pk=chat.pk).exists()):
                 raise TelegramError('binding_conflict')
@@ -145,6 +146,7 @@ def bind_chat_as_owner(*, actor, client, chat_id, buyer_id):
         if not actor.is_superuser:
             raise PermissionDenied
         chat = BuyerBalanceChat.objects.select_for_update().get(pk=chat_id)
+        if chat.is_retail: raise ValidationError('Розничный чат не использует баланс покупателя.')
         buyer = Buyer.objects.select_for_update().get(pk=buyer_id)
         if chat.buyer_id not in (None, buyer.pk) or BuyerBalanceChat.objects.filter(buyer=buyer).exclude(pk=chat.pk).exists():
             raise ValidationError('Этот чат или покупатель уже связан с другой записью.')

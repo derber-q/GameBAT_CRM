@@ -21,7 +21,7 @@ from price.excel import import_procurement_order_files
 from price.models import ProcurementPriceListItem
 
 from .forms import ProcurementOrderHeaderForm, ProcurementOrderUploadForm, ReceivingAdjustmentForm
-from .models import CustomerProcurementOrder, SupplierOrderBatch, SupplierTripAllocation
+from .models import CustomerProcurementOrder, CustomerProcurementOrderItem, SupplierOrderBatch, SupplierTripAllocation
 from .order_excel import order_xlsx
 from .order_supplier_excel import build_order_supplier_rows, order_suppliers_xlsx
 from .trips import can_manage_trips
@@ -61,11 +61,17 @@ def _parse_item_lines(post, *, id_field):
 
 
 def _order_queryset():
+    # Однозначные связи загружаем JOIN-ами: отдельный prefetch FK на тысячи
+    # распределений в SQLite превращается в OR-дерево глубже допустимых 1000.
+    items = CustomerProcurementOrderItem.objects.select_related(
+        "selected_supplier", "cd__platform", "tech__brand", "tech__product_type",
+    ).prefetch_related(Prefetch(
+        "trip_allocations", queryset=SupplierTripAllocation.objects.select_related("line__supplier"),
+    ))
     return CustomerProcurementOrder.objects.select_related(
         "price_list", "payment_warehouse", "created_by", "trip", "supply__warehouse"
     ).prefetch_related(
-        "items__selected_supplier", "items__cd__platform", "items__tech__brand", "items__tech__product_type",
-        "items__trip_allocations__line__supplier",
+        Prefetch("items", queryset=items),
         "status_events__actor", "adjustments__actor", "adjustments__changes", "cash_transactions",
         "operations", "supplier_order_batches", "tripadditionreceipt_set",
     )

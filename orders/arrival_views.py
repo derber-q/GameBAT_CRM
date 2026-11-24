@@ -8,6 +8,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST, require_http_methods
 from core.decorators import permission_required_any
+from core.document_drafts import complete_document_draft
 from catalog.product_identifiers import set_product_weight
 from catalog.product_ordering import cd_order_key, tech_price_order
 from .models import SupplierOrderBatch, CustomerProcurementOrder
@@ -175,6 +176,7 @@ def sale_form(request, order, draft):
         except (ValidationError,OperationalError) as exc:
             form.add_error(None,exc if isinstance(exc,ValidationError) else 'База занята. Повторите сохранение.')
         else:
+            complete_document_draft(request, 'sale', draft['key'])
             if sale:return _sale_destination(request,sale)
             messages.success(request,'Все товары заказа отмечены как непоступившие. Пустая продажа не создана.')
             return redirect('orders:trip_detail',pk=order.trip_id)
@@ -203,12 +205,14 @@ def supply_form(request, order, draft):
         except (ValidationError,OperationalError) as exc:
             messages.error(request,' '.join(exc.messages) if isinstance(exc,ValidationError) else 'База занята. Повторите сохранение.')
         else:
+            complete_document_draft(request, 'supply', draft['key'])
             if supply:return redirect('supplies:detail',pk=supply.pk)
             messages.success(request,'Заказ отмечен как непоступивший. Пустой приход не создан.')
             return redirect('orders:trip_detail',pk=order.trip_id)
     return render(request,'supplies/create.html',{'warehouses':Warehouse.objects.all(),'suppliers':_supplier_options(request.user),
         'selected_warehouse':str(request.POST.get('warehouse_id') or single_warehouse_id() or ''),
         'initial_supply_lines':rows,'initial_expenses':[],'weight_transport_cost':'0','trip_draft':draft,
+        'document_draft_id':draft['key'],
         'trip_order':order,'trip_arrival':arrival,'operation_confirmation':confirmation})
 
 

@@ -157,9 +157,10 @@ def save_draft(*, actor, order_id, revision, buyer_id, price, is_retail=False):
     order.buyer = Buyer.objects.get(pk=buyer_id) if buyer_id else None
     order.is_retail = bool(is_retail)
     order.price = money(price, positive=True)
+    order.price_source,order.price_calculation = 'manual',{}
     order.revision += 1
     order.edited_by = actor
-    order.save(update_fields=['buyer', 'is_retail', 'price', 'revision', 'edited_by', 'updated_at'])
+    order.save(update_fields=['buyer', 'is_retail', 'price', 'price_source', 'price_calculation', 'revision', 'edited_by', 'updated_at'])
     AuditEvent.objects.create(order=order, actor=actor, kind='draft_saved', detail=f'revision={order.revision}')
     return order
 
@@ -169,12 +170,27 @@ def save_draft(*, actor, order_id, revision, buyer_id, price, is_retail=False):
 def select_buyer(*, actor, order_id, revision, buyer_id=None, is_retail=False):
     actor = require(actor, 'digital_sales.create_digital_sales', 'sales.create_sale')
     order = DigitalOrder.objects.select_for_update().get(pk=order_id)
+    if order.source=='api_v2':
+        raise ValidationError('Покупатель и цена зафиксированы подтверждением корзины магазина.')
     _version(order, revision)
     if order.sale_id or bool(buyer_id) == bool(is_retail):
         raise ValidationError('Выберите покупателя из базы или розничный вариант до создания продажи.')
+    previous_buyer=order.buyer_id
+    previous_retail=order.is_retail
+    previous_price=order.price
+    previous_source=order.price_source
     order.buyer = None if is_retail else Buyer.objects.get(pk=buyer_id)
     order.is_retail, order.edited_by, order.revision = bool(is_retail), actor, order.revision + 1
-    order.save(update_fields=['buyer', 'is_retail', 'edited_by', 'revision', 'updated_at'])
+    # Ручная цена того же покупателя сохраняется. У другого покупателя свой прайс.
+    same_profile=previous_buyer==order.buyer_id and previous_retail==bool(is_retail)
+    if not (same_profile and previous_source in ('manual','') and previous_price is not None):
+        from .auto_pricing import calculate
+        from digital_prices.profiles import RETAIL_PROFILE
+        order.price,order.price_calculation=calculate(order,RETAIL_PROFILE if is_retail else order.buyer)
+        order.price_source='auto' if order.price is not None else ''
+        AuditEvent.objects.create(order=order,actor=actor,kind='price_auto_calculated',
+            detail=f'profile={"retail" if is_retail else order.buyer_id}; price={order.price}; previous={previous_price}; catalog={order.price_calculation.get("catalog_revision")}')
+    order.save(update_fields=['buyer', 'is_retail', 'price', 'price_source', 'price_calculation', 'edited_by', 'revision', 'updated_at'])
     AuditEvent.objects.create(order=order, actor=actor, kind='buyer_selected',
                              detail='retail' if is_retail else f'buyer={buyer_id}')
     return order
@@ -195,10 +211,22 @@ def confirm_order(*, actor, order_id, revision, complete_immediately=False):
     if order.sale_id:
         return order.sale
     _version(order, revision)
+    from .api_import import has_open_conflict
+    if has_open_conflict(order):
+        raise ValidationError('Сначала разрешите расхождения источников закупки в сверке API и Telegram.')
     if order.state != DigitalOrder.State.READY or not order.checklist_received or not order.goods_received or order.review_reason:
         raise ValidationError('Сначала проверьте чек-лист и готовность цифрового товара.')
     if (not order.buyer_id and not order.is_retail) or order.price is None:
         raise ValidationError('Выберите покупателя и сохраните общую цену.')
+    if order.price_source=='auto':
+        from .auto_pricing import order_signature
+        if ((order.price_calculation.get('profile','buyer')=='retail')!=order.is_retail or
+                order.price_calculation.get('buyer_id')!=order.buyer_id or
+                order.price_calculation.get('signature')!=order_signature(order)):
+            raise ValidationError('После автоматического расчёта изменились данные заказа. Выберите покупателя повторно или укажите цену вручную.')
+        order.price_calculation={**order.price_calculation,'accepted_at':timezone.now().isoformat(),'accepted_by':actor.pk}
+        order.save(update_fields=['price_calculation'])
+        AuditEvent.objects.create(order=order,actor=actor,kind='price_auto_accepted',detail=f'Проверка цены подтверждена созданием продажи: {order.price} RUB')
     if order.is_retail or complete_immediately:
         # Права проверяются до создания Sale, чтобы не оставить частично оформленную продажу.
         require(actor, 'digital_sales.complete_digital_sales', 'sales.mark_sale_paid')
@@ -300,6 +328,9 @@ def complete_sale(*, actor, sale_id):
         return sale
     if order.review_reason:
         raise ValidationError('Перед завершением требуется разрешить расхождения цифрового заказа.')
+    from .api_import import has_open_conflict
+    if has_open_conflict(order):
+        raise ValidationError('Перед завершением требуется разрешить расхождения API и Telegram.')
     api_line = None
     if order.source == 'api_v2':
         from digital_shop.models import PurchaseLine, BalanceHold
@@ -345,6 +376,9 @@ def complete_sale(*, actor, sale_id):
     if buyer is not None:
         from .customer_receipts import enqueue_sale_receipt
         enqueue_sale_receipt(buyer, sale=sale)
+    else:
+        from .request_service import completed_source
+        completed_source(order,sale)
     from .notifications import enqueue_order
     enqueue_order(order, event=f'completed:{order.revision}')
     return sale
@@ -392,8 +426,9 @@ def cancel_digital_sale(*, actor, sale_id, comment):
     from .notifications import enqueue_alert
     expected = expected_balance(order.supplier)
     if order.supplier.balance != expected:
+        from .presentation import balance_amount
         enqueue_alert(f'cancel_balance:{sale.pk}',
             f'Отменена цифровая продажа {sale.visible_id}. Внутреннее списание сторнировано.\n'
-            f'Внутренний баланс: {order.supplier.balance} ₽; ожидаемый по закупкам: {expected} ₽.\n'
+            f'Внутренний баланс:\n{balance_amount(order.supplier.balance)}\nОжидаемый по закупкам:\n{balance_amount(expected)}\n'
             'Отмена в CRM не подтверждает возврат денег поставщиком. Требуется сверка.')
     return SaleCancellationResult(sale=sale, cancelled=True)

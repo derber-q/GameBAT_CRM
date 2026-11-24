@@ -98,7 +98,7 @@ class RefinementTests(TestCase):
             self.assertEqual(len(params["page"]), 1)
             self.assertEqual(params["q"], ["игра & +"])
             self.assertEqual(params["sort"], ["price_desc"])
-        self.assertNotContains(response, 'name="page"')
+        self.assertContains(response, 'name="page"', count=2)  # Ввод страницы сверху и снизу.
 
     def test_stock_visibility_and_filter_choices_are_live(self):
         stock = TechWarehouseStock.objects.get(tech=self.tech, warehouse=self.warehouse)

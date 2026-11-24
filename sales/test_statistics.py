@@ -60,11 +60,12 @@ class SalesStatisticsTests(TestCase):
         report = self.report()
         row = report.sales[0]
         self.assertEqual((row.lines[0].revenue, row.lines[0].cost, row.lines[0].profit),
-                         (Decimal("4500"), Decimal("3000"), Decimal("1477.50")))
+                         (Decimal("4500"), Decimal("3000"), Decimal("1475.00")))
         self.assertEqual((row.overpayment, row.actual_revenue, row.profit),
-                         (Decimal("500"), Decimal("5000"), Decimal("1977.50")))
-        self.assertEqual(row.margin, Decimal("39.55"))
-        self.assertEqual(row.markup, Decimal("65.92"))
+                         (Decimal("500"), Decimal("5000"), Decimal("1975.00")))
+        self.assertEqual(row.commission, Decimal("25.00"))
+        self.assertEqual(row.margin, Decimal("39.50"))
+        self.assertEqual(row.markup, Decimal("65.83"))
         self.assertEqual(report.totals.average_check, Decimal("5000.00"))
 
     def test_only_completed_not_cancelled_and_completed_date_not_created_date(self):
@@ -135,8 +136,8 @@ class SalesStatisticsTests(TestCase):
         report = self.report(grouping="day", product_sort="-units")
         product = report.products[0]
         self.assertEqual((product.units, product.sales_count, product.revenue, product.cost, product.profit),
-                         (5, 2, Decimal("7500"), Decimal("5000"), Decimal("2462.50")))
-        self.assertEqual(report.time_series[0].totals.profit, Decimal("2462.50"))
+                         (5, 2, Decimal("7500"), Decimal("5000"), Decimal("2463.00")))
+        self.assertEqual(report.time_series[0].totals.profit, Decimal("2463.00"))
         self.assertEqual(report.time_series[0].label, "05.09.2026")
         self.assertEqual(self.report(grouping="week").time_series[0].label, "31.08.2026–06.09.2026")
         self.assertEqual(self.report(grouping="month").time_series[0].label, "Сентябрь 2026")
@@ -176,21 +177,21 @@ class SalesStatisticsTests(TestCase):
         self.assertEqual(self.report(platform=self.platform, game_series=series).totals.sales_count, 2)
         self.assertEqual(self.report(payment_methods=[Sale.PaymentMethod.CASH]).totals.sales_count, 1)
         self.assertEqual(self.report(min_profit=Decimal("501")).totals.sales_count, 0)
-        self.assertEqual(self.report(min_profit=Decimal("492.50"), max_profit=Decimal("492.50")).totals.sales_count, 2)
+        self.assertEqual(self.report(min_profit=Decimal("493.00"), max_profit=Decimal("493.00")).totals.sales_count, 2)
 
     def test_negative_profit_and_zero_cost_percentage_rules(self):
         self.product.cost = Decimal("1600")
         self.product.save(update_fields=("cost",))
         loss = self.sale()
         loss_row = self.report().sales[0]
-        self.assertEqual(loss_row.profit, Decimal("-107.50"))
-        self.assertEqual(loss_row.margin, Decimal("-7.17"))
-        self.assertEqual(loss_row.markup, Decimal("-6.72"))
+        self.assertEqual(loss_row.profit, Decimal("-107.00"))
+        self.assertEqual(loss_row.margin, Decimal("-7.13"))
+        self.assertEqual(loss_row.markup, Decimal("-6.69"))
         self.product.cost = Decimal("0")
         self.product.save(update_fields=("cost",))
         zero = self.sale()
         zero_row = next(row for row in self.report().sales if row.sale.pk == zero.pk)
-        self.assertEqual(zero_row.profit, Decimal("1492.50"))
+        self.assertEqual(zero_row.profit, Decimal("1493.00"))
         self.assertIsNone(zero_row.markup)
 
     def test_report_queries_do_not_grow_per_sale_or_item(self):

@@ -1,5 +1,6 @@
 """Подписи для пересылки покупателю: только данные публичного снимка прайса."""
 from zoneinfo import ZoneInfo
+from html import escape
 
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -55,22 +56,31 @@ def product_types(bundle):
     return _clip(result or 'Цифровые товары', 350)
 
 
-def page_caption(bundle, page, total):
-    buyer = _clip(safe_text(bundle.buyer_name_snapshot) or 'Общий прайс', 160)
+def page_caption(bundle, page, total, *, buyer_balance=None):
+    """HTML-подпись с публичными ссылками; баланс только выбранного покупателя."""
+    buyer = _clip(safe_text(bundle.buyer_name_snapshot) or 'Общий прайс', 100)
     # Только что созданный ORM-объект ещё хранит ISO-строку из PublicCatalog;
     # прочитанный из БД — datetime. Форматируем оба пути одинаково.
     source_at = parse_datetime(bundle.source_at) if isinstance(bundle.source_at, str) else bundle.source_at
     source = (timezone.localtime(source_at, ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y в %H:%M')
               if source_at else 'дата обновления не подтверждена')
-    lines = ['🎮 GameBAT — цифровой прайс', f'👤 Для: {buyer}',
-             f'🖼 {page.index}/{total} · {_clip(page_title(bundle, page), 110)}']
-    if page.index == 1:
-        lines.append('📋 В прайсе: ' + product_types(bundle))
-    account_fee = new_account_fee(bundle.buyer_name_snapshot)
+    lines = [escape('🎮 GameBAT — цифровой прайс'), escape(f'👤 Для: {buyer}')]
+    if total > 2:
+        lines.append(escape(f'🖼 {page.index}/{total} · {_clip(page_title(bundle, page), 80)}'))
+        if page.index == 1:
+            lines.append(escape('📋 В прайсе: ' + _clip(product_types(bundle), 180)))
+    from .profiles import RETAIL_PROFILE
+    account_fee = new_account_fee(bundle.buyer_name_snapshot,
+        retail=getattr(bundle,'buyer_id',None) is None and bundle.buyer_name_snapshot==RETAIL_PROFILE.name)
     if account_fee is not None:
-        lines.append(f'🆕 Оформление на новый аккаунт: +{account_fee} ₽')
-    lines.extend([f'🕒 Данные обновлены: {source}' + (' (МСК)' if source_at else ''),
+        lines.append(escape(f'🆕 Оформление на новый аккаунт: +{account_fee} ₽'))
+    lines.append('<a href="https://store.playstation.com/ru-ua/pages/latest">🇺🇦 Открыть PSN UA</a>'
+                 '\n<a href="https://store.playstation.com/tr-tr/pages/latest">🇹🇷 Открыть PSN TR</a>')
+    lines.extend([escape(f'🕒 Данные обновлены: {source}' + (' (МСК)' if source_at else '')),
                   '📩 Для заказа: @GameBAT_Store'])
     if bundle.public_snapshot.get('stale'):
         lines.append('⚠️ Актуальность цен и наличие уточняйте при заказе.')
+    if buyer_balance is not None:
+        from digital_sales.presentation import balance_amount
+        lines.append('💰 Баланс покупателя:\n' + escape(balance_amount(buyer_balance)))
     return '\n\n'.join(lines)

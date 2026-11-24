@@ -15,7 +15,7 @@ from digital_prices.api import amount, APIError
 from digital_prices.models import Integration
 from digital_prices.provider import ProviderClient, wire
 from digital_sales.crypto import encrypt, decrypt
-from digital_sales.models import (BuyerBalanceChat, DigitalOrder, SupplierPurchase,
+from digital_sales.models import (BuyerBalanceChat, DigitalOrder, Supplier, SupplierPurchase,
     OrderReference, BalanceMovement, DigitalBot)
 from .models import ShopConfig, ShopChat, PurchaseIntent, BalanceHold, ResultDelivery, AuditEvent, Cart, CartLine
 from .services import write_lock, allocated
@@ -76,12 +76,17 @@ def reprice_after_rejection(intent):
 def claim():
     write_lock()
     now = timezone.now()
-    row = PurchaseIntent.objects.select_for_update().filter(state__in=['queued', 'submitting', 'uncertain', 'processing'], next_at__lte=now).filter(
+    from digital_sales.api_shop import requested_intents,acknowledge_refresh
+    row = PurchaseIntent.objects.select_for_update().filter(Q(state__in=['queued','submitting','uncertain','processing'])|
+        Q(state='review',pk__in=requested_intents()),next_at__lte=now).filter(
         Q(lease_until__isnull=True) | Q(lease_until__lte=now)).order_by('next_at', 'created_at').first()
     if row is None:
         return None
     if row.state == 'submitting':
         row.state = 'uncertain'  # Процесс мог умереть после отправки POST.
+    if row.state=='review':
+        row.state='processing'
+        acknowledge_refresh(row)
     row.owner, row.lease_until = uuid.uuid4(), now + timedelta(minutes=3)
     row.save(update_fields=['owner', 'lease_until', 'state'])
     return row
@@ -109,6 +114,9 @@ def poll_orders(*, renew=lambda: None):
     with transaction.atomic():
         write_lock()
         config = ShopConfig.objects.select_for_update().get(pk=1)
+        from digital_sales.api_import import active_config
+        if active_config(config.supplier_id):
+            return False  # Общий импорт берёт список; executor по-прежнему читает свои карточки.
         if config.list_poll_at and config.list_poll_at > timezone.now() - timedelta(seconds=12):
             return False
         config.list_poll_at = timezone.now()
@@ -198,9 +206,13 @@ def finalize_line(line, result, actor):
 @transaction.atomic
 def reconcile(intent, response):
     write_lock()
+    config = ShopConfig.objects.get(pk=1)
+    if config.supplier_id:
+        Supplier.objects.select_for_update().get(pk=config.supplier_id)
     intent = current(intent)
     rows = _validate_order(response, intent)
-    config = ShopConfig.objects.get(pk=1)
+    from digital_sales.api_shop import prepare as prepare_hybrid, adopt as adopt_hybrid, record as record_hybrid, adopt_completed_sale
+    hybrid=prepare_hybrid(intent,response,config.supplier_id)
     from digital_sales.services import require
     actor = require(config.actor, 'digital_sales.create_digital_sales', 'sales.create_sale',
         'digital_sales.complete_digital_sales', 'sales.mark_sale_paid')
@@ -217,19 +229,24 @@ def reconcile(intent, response):
             raise APIError('purchase_identity_conflict')
         if line.confirmed_cost is not None and line.confirmed_cost != confirmed_cost:
             raise APIError('charge_changed')
+        receipt=None
         if line.digital_order_id is None:
+            adopted,receipt=adopt_hybrid(hybrid,line,purchase_id,confirmed_cost,actor)
             # Сообщение от поставщика могло прийти раньше ответа POST. Не создаём второй учёт.
-            if OrderReference.objects.filter(supplier_id=config.supplier_id, number=purchase_id).exists():
+            if adopted is None and OrderReference.objects.filter(supplier_id=config.supplier_id, number=purchase_id).exists():
                 raise APIError('purchase_already_imported')
-            order = DigitalOrder.objects.create(supplier_id=config.supplier_id, buyer_id=intent.cart.buyer_id,
+            order = adopted or DigitalOrder.objects.create(supplier_id=config.supplier_id, buyer_id=intent.cart.buyer_id,
                 source='api_v2', state=DigitalOrder.State.GOODS, price=line.client_price, cost=confirmed_cost,
                 items=[{'name': line.snapshot['name'], 'cost': str(share), 'number': ''}
                        for share in allocated(confirmed_cost, [Decimal(1)] * line.snapshot['quantity'])],
                 checklist_received=True, goods_received=False, edited_by=actor)
-            OrderReference.objects.create(supplier_id=config.supplier_id, order=order, number=purchase_id)
-            SupplierPurchase.objects.create(order=order, amount=confirmed_cost, occurred_at=timezone.now())
+            if adopted is None:
+                OrderReference.objects.create(supplier_id=config.supplier_id, order=order, number=purchase_id)
+                receipt=SupplierPurchase.objects.create(order=order, amount=confirmed_cost, occurred_at=timezone.now())
             line.digital_order = order
-            if confirmed_cost:
+            line.purchase_id,line.confirmed_cost=purchase_id,confirmed_cost
+            settled=adopt_completed_sale(line) if adopted and order.sale_id else False
+            if confirmed_cost and not settled:
                 line.supplier_movement = BalanceMovement.objects.create(supplier_id=config.supplier_id, delta=-confirmed_cost,
                     kind='sale', actor=actor, reason=f'Цифровая закупка №{order.pk}',
                     operation_key=uuid.uuid5(intent.pk, 'supplier:' + line.line_id))
@@ -242,6 +259,7 @@ def reconcile(intent, response):
             # Отменённая внешняя строка сама по себе не доказывает возврат закупки.
             issues.append('refund_unconfirmed')
         line.save()
+        record_hybrid(hybrid,line,receipt)
         if line.status in ('completed', 'active') and line.settled_at is None:
             if 'charge_exceeds_quote' in issues or 'unknown_order_status' in issues:
                 continue
@@ -296,7 +314,11 @@ def process_one(*, client_factory=ProviderClient, renew=lambda: None):
     from integrations.crypto import decrypt_secret
     client = client_factory(decrypt_secret(integration.encrypted_key), heartbeat=lambda: heartbeat(intent, renew))
     try:
-        if intent.state == 'queued':
+        from digital_sales.api_shop import known_external_id
+        observed_id=known_external_id(intent)
+        if observed_id and not intent.external_order_id:
+            response=client.order(observed_id)
+        elif intent.state == 'queued':
             if not config.enabled or not config.purchases_enabled:
                 raise APIError('purchases_disabled')
             with transaction.atomic():

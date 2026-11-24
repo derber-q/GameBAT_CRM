@@ -66,7 +66,7 @@ class ChatBalanceTests(TestCase):
         self.assertEqual(before,list(BalanceMovement.objects.values()))
         self.assertTrue(self.publish())
         self.assertEqual([call.args[0] for call in self.client_api.call.call_args_list],['getChatMember','sendMessage'])
-        self.assertIn('+1 000,00 ₽',self.client_api.call.call_args.args[1]['text'])
+        self.assertIn('\n+1\u00a0000,00\u00a0₽',self.client_api.call.call_args.args[1]['text'])
 
     def test_manual_balance_missing_chat_revoked_access_and_disabled_bot_do_not_queue(self):
         from telegram_bots.access import BotDenied
@@ -123,8 +123,8 @@ class ChatBalanceTests(TestCase):
 
     def test_exact_signed_text_and_new_message_on_every_change_without_pin_or_edit(self):
         at = timezone.now()
-        self.assertRegex(balance_text(Decimal('-1250.50'), at), r'^Текущий баланс на \d{2}\.\d{2}\.\d{4} \d{2}:\d{2}: -1 250,50 ₽$')
-        self.assertIn('+0,00 ₽', balance_text(Decimal(0), at))
+        self.assertRegex(balance_text(Decimal('-1250.50'), at), r'^Текущий баланс на \d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\n-1\u00a0250,50\u00a0₽$')
+        self.assertIn('\n+0,00\u00a0₽', balance_text(Decimal(0), at))
         first = enqueue_balance(self.buyer, event='initial')
         self.assertTrue(self.publish())
         self.chat.refresh_from_db()
@@ -140,7 +140,7 @@ class ChatBalanceTests(TestCase):
         self.assertIsNone(self.chat.message_id)
         calls = self.client_api.call.call_args_list
         self.assertEqual([c.args[0] for c in calls], ['getChatMember', 'sendMessage'])
-        self.assertIn('+1 250,00 ₽', calls[1].args[1]['text'])
+        self.assertIn('\n+1\u00a0250,00\u00a0₽', calls[1].args[1]['text'])
         self.assertNotIn('message_id', calls[1].args[1])
         self.assertFalse(self.publish())
 
@@ -152,7 +152,7 @@ class ChatBalanceTests(TestCase):
         services.complete_sale(actor=self.user, sale_id=sale.pk)
         services.complete_sale(actor=self.user, sale_id=sale.pk)
         self.assertEqual(BalanceChatPublication.objects.count(), 1)
-        self.assertIn('+750,00 ₽', BalanceChatPublication.objects.get().text)
+        self.assertIn('\n+750,00\u00a0₽', BalanceChatPublication.objects.get().text)
         text = BalanceChatPublication.objects.get().text
         self.assertIn(sale.visible_id, text)
         self.assertIn('Товар × 1', text)
@@ -161,7 +161,7 @@ class ChatBalanceTests(TestCase):
         services.cancel_digital_sale(actor=self.user, sale_id=sale.pk, comment='Отмена')
         services.cancel_digital_sale(actor=self.user, sale_id=sale.pk, comment='Повтор')
         self.assertEqual(BalanceChatPublication.objects.count(), 2)
-        self.assertIn('+1 000,00 ₽', BalanceChatPublication.objects.order_by('-pk').first().text)
+        self.assertIn('\n+1\u00a0000,00\u00a0₽', BalanceChatPublication.objects.order_by('-pk').first().text)
 
     def test_balance_change_and_outbox_rollback_together(self):
         from django.db import transaction

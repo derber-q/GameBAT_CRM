@@ -75,11 +75,14 @@ class DigitalOrder(models.Model):
     buyer = models.ForeignKey(Buyer, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Покупатель')
     is_retail = models.BooleanField('Розничный покупатель без баланса', default=False)
     sale = models.OneToOneField('sales.Sale', null=True, blank=True, on_delete=models.PROTECT, related_name='digital_order')
-    source = models.CharField(max_length=16, default='telegram', choices=[('telegram', 'Telegram'), ('manual', 'Создана вручную'), ('api_v2', 'Магазин API v2')])
+    source = models.CharField(max_length=16, default='telegram', choices=[('telegram', 'Telegram'), ('manual', 'Создана вручную'), ('api_v2', 'Магазин API v2'), ('api_import', 'Обнаружен в API v2')])
     state = models.CharField(max_length=16, choices=State.choices, default=State.CHECKLIST, db_index=True)
     items = models.JSONField(default=list)
     cost = models.DecimalField(max_digits=20, decimal_places=2, default=0)
     price = models.DecimalField('Общая цена продажи', max_digits=20, decimal_places=2, null=True, blank=True)
+    price_source = models.CharField('Источник цены', max_length=12, blank=True,
+        choices=[('auto', 'Автоматически из прайса'), ('manual', 'Введена сотрудником')])
+    price_calculation = models.JSONField('Снимок автоматического расчёта', default=dict, blank=True)
     checklist_received = models.BooleanField(default=False)
     goods_received = models.BooleanField(default=False)
     review_reason = models.CharField(max_length=300, blank=True)
@@ -116,6 +119,11 @@ class DigitalOrder(models.Model):
     @property
     def customer_display_name(self):
         return RETAIL_LABEL if self.is_retail else self.buyer.name if self.buyer_id else 'Не выбран'
+
+    @property
+    def cost_label(self):
+        """Уведомление о начале работы без состава не означает бесплатную закупку."""
+        return f'{self.cost} ₽' if self.items else 'не указана'
 
     @property
     def processing_stopped(self):
@@ -242,10 +250,11 @@ class StaffConversation(models.Model):
 
 
 class BuyerBalanceChat(models.Model):
-    """Только явно выбранная группа получает баланс одного цифрового покупателя."""
+    """Привязка оптового чата к покупателю либо розничный чат без счёта."""
     chat_id = models.BigIntegerField(primary_key=True)
     title = models.CharField(max_length=255)
     buyer = models.OneToOneField(Buyer, null=True, blank=True, on_delete=models.PROTECT, related_name='balance_chat')
+    is_retail = models.BooleanField('Розничный чат без баланса', default=False)
     can_pin = models.BooleanField(default=False)
     can_delete = models.BooleanField(default=False)
     message_id = models.BigIntegerField(null=True, blank=True)
@@ -253,7 +262,8 @@ class BuyerBalanceChat(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        constraints = [models.CheckConstraint(condition=Q(chat_id__lt=0), name='digital_balance_group_only')]
+        constraints = [models.CheckConstraint(condition=Q(chat_id__lt=0), name='digital_balance_group_only'),
+            models.CheckConstraint(condition=Q(is_retail=False)|Q(buyer__isnull=True),name='digital_retail_chat_no_wallet')]
 
     def __str__(self):
         return f'{self.title} ({self.chat_id})'
@@ -283,3 +293,8 @@ class BalanceChatPublication(models.Model):
     attempts = models.PositiveSmallIntegerField(default=0)
     next_attempt_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+# Django обнаруживает дополнительные модели через стандартный models-модуль.
+from .api_models import PurchaseSyncConfig, ExternalOrder, ExternalPurchase, ApiObservation, ApiConflict, MessageOrderLink  # noqa: E402,F401
+from .request_models import CustomerRequestConfig, CustomerRequest, CustomerRequestRevision, CustomerRequestPrompt, CustomerRequestStaff, CustomerRequestMessage  # noqa: E402,F401

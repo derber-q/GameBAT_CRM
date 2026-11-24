@@ -398,7 +398,8 @@ def handle(client, update):
             home(client, services.open_cart(access))
         elif action == 'b':
             buyer = Buyer.objects.get(pk=access.buyer_id)
-            show(client, cart, f'💰 Общий баланс: {buyer.balance:.2f} ₽\nС учётом заказов в обработке: {services.available_balance(buyer):.2f} ₽\nОформление с отрицательным балансом разрешено.',
+            from digital_sales.presentation import balance_amount
+            show(client, cart, f'💰 Общий баланс:\n{balance_amount(buyer.balance)}\nС учётом заказов в обработке:\n{balance_amount(services.available_balance(buyer))}\nОформление с отрицательным балансом разрешено.',
                  [[button(cart, 'В меню', 'h')]])
         elif action == 'o':
             orders = PurchaseIntent.objects.filter(cart__buyer_id=access.buyer_id,

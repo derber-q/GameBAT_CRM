@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load pagination_ui %}
 {% load static l10n %}
 {% block title %}{{ product.name }} · Номенклатура · ReSOURCE{% endblock %}
 {% block body_class %}responsive-crm-page nomenclature-options-page{% endblock %}
@@ -104,6 +105,7 @@
 
 <section class="panel audit-history">
   <div class="section-heading section-heading-plain"><div><h2>История изменений</h2></div><span class="count">{{ event_page.paginator.count }} событий</span></div>
+  {% page_navigation event_page label='Страницы истории' %}
   <div class="table-scroll">
     <table class="audit-table">
       <thead><tr><th>Дата и время</th><th>Кто изменил</th><th>Документ / действие</th><th>Изменения</th></tr></thead>
@@ -134,13 +136,7 @@
       </tbody>
     </table>
   </div>
-  {% if event_page.has_other_pages %}
-    <nav class="pagination" aria-label="Страницы истории">
-      {% if event_page.has_previous %}<a class="button button-secondary button-small" href="?page={{ event_page.previous_page_number }}">Назад</a>{% endif %}
-      <span>Страница {{ event_page.number }} из {{ event_page.paginator.num_pages }}</span>
-      {% if event_page.has_next %}<a class="button button-secondary button-small" href="?page={{ event_page.next_page_number }}">Вперёд</a>{% endif %}
-    </nav>
-  {% endif %}
+  {% page_navigation event_page label='Страницы истории' %}
 </section>
 {% if perms.yandex_market.view_integration %}{% include "yandex_market/_product_content.html" %}{% endif %}
 {% endblock %}

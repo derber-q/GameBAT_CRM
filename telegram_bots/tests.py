@@ -409,6 +409,18 @@ class StaffBotTests(TestCase):
 
 @override_settings(GAMEBAT_ENV='local_live')
 class TelegramTransportTests(SimpleTestCase):
+    def test_bad_request_reason_is_classified_without_echoing_description(self):
+        for description,category in [("Bad Request: can't parse entities: synthetic-secret",'caption_format'),
+                                     ('Bad Request: chat not found synthetic-secret','chat_not_found')]:
+            session=Mock()
+            session.post.return_value.status_code=400
+            session.post.return_value.json.return_value={'ok':False,'error_code':400,'description':description}
+            with self.assertRaises(TelegramError) as caught:
+                TelegramClient(FAKE_TOKEN,session).call('sendPhoto',{'chat_id':-123})
+            self.assertEqual(caught.exception.category,category)
+            self.assertFalse(caught.exception.uncertain)
+            self.assertNotIn('synthetic-secret',str(caught.exception))
+
     def test_http_requests_are_fixed_origin_and_do_not_retry_uncertain_send(self):
         session = Mock()
         session.post.side_effect = requests.Timeout('secret URL must not leak')

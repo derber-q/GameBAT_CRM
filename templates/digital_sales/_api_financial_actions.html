@@ -1,0 +1,25 @@
+{% if perms.digital_sales.configure_digital_bot and perms.digital_sales.adjust_digital_balances %}
+<section class="panel"><h2>Подтверждённые финансовые решения</h2>
+<p>Эти действия требуют проверки исходников и причины. Продажи и внутренние балансы покупателей не пересчитываются.</p>
+{% for issue in conflicts %}
+  {% if issue.kind == 'unidentified_legacy_expense' and issue.resolution_code != 'separate' %}
+    <form method="post">{% csrf_token %}
+      <p>Есть старые расходы без надёжных идентификаторов: {{ issue.detail }}. Автоматическое создание ещё одного расхода заблокировано.</p>
+      <input type="hidden" name="conflict" value="{{ issue.pk }}"><input type="hidden" name="fingerprint" value="{{ external.fingerprint }}">
+      <label>Доказательство отдельной закупки<textarea name="reason" minlength="10" maxlength="500" required></textarea></label>
+      <label><input type="checkbox" name="confirmed" value="yes" required> Проверил старые расходы: это отдельная новая закупка; разрешаю учесть её стоимость поставщика</label>
+      <button class="button" name="action" value="distinct">Подтвердить отдельную закупку</button>
+    </form>
+  {% elif not issue.resolved_at and issue.kind == 'cost_mismatch' or not issue.resolved_at and issue.kind == 'telegram_cost_mismatch' %}
+    {% if issue.digital_order_id and not issue.digital_order.sale_id and issue.digital_order.source != 'api_v2' %}
+    <form method="post">{% csrf_token %}
+      <p>CRM №{{ issue.digital_order_id }}: принять текущую себестоимость API. Допустимо только до Sale и для неразделённого расхода.</p>
+      <input type="hidden" name="conflict" value="{{ issue.pk }}"><input type="hidden" name="fingerprint" value="{{ external.fingerprint }}">
+      <label>Основание коррекции<textarea name="reason" minlength="10" maxlength="500" required></textarea></label>
+      <label><input type="checkbox" name="confirmed" value="yes" required> Сверил API и оригиналы; подтверждаю изменение учтённой закупочной стоимости</label>
+      <button class="button" name="action" value="accept_cost">Принять себестоимость API</button>
+    </form>
+    {% endif %}
+  {% endif %}
+{% endfor %}</section>
+{% endif %}

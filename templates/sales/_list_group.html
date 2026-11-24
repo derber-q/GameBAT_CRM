@@ -1,9 +1,11 @@
+{% load pagination_ui %}
 <section class="panel table-panel sales-type-group collapsible-section" id="group-{{ group.kind }}" data-sale-group="{{ group.kind }}">
   <button class="section-heading section-toggle" type="button" aria-expanded="true" aria-controls="sales-group-{{ group.kind }}" data-collapse-toggle>
     <span class="section-name">{{ group.label }}</span>
     <span class="section-heading-meta"><span class="count" data-sale-count>{{ group.page.paginator.count }}</span><span class="collapse-indicator" aria-hidden="true">▼</span></span>
   </button>
   <div id="sales-group-{{ group.kind }}" class="collapsible-content">
+  {% page_navigation group.page parameter=group.page_parameter label=group.label anchor=group.page_anchor %}
   <div class="table-scroll"><table class="sales-list-table">
     <thead><tr>
       <th>ID / Дата</th><th>Примечание</th>{% if group.kind == 'wholesale' %}<th>Склад / площадка</th><th>Позиций / единиц</th>{% else %}<th>Товары</th>{% endif %}
@@ -16,10 +18,6 @@
       <tr data-sale-empty {% if group.rows %}hidden{% endif %}><td colspan="{{ group.column_count }}" class="empty-cell">Нет продаж.</td></tr>
     </tbody>
   </table></div>
-  {% if group.page.has_other_pages %}<nav class="heading-actions" aria-label="Страницы: {{ group.label }}">
-    {% if group.previous_url %}<a href="{{ group.previous_url }}#group-{{ group.kind }}" class="button button-secondary">Назад</a>{% endif %}
-    <span>Страница {{ group.page.number }} из {{ group.page.paginator.num_pages }}</span>
-    {% if group.next_url %}<a href="{{ group.next_url }}#group-{{ group.kind }}" class="button button-secondary">Далее</a>{% endif %}
-  </nav>{% endif %}
+  {% page_navigation group.page parameter=group.page_parameter label=group.label anchor=group.page_anchor %}
   </div>
 </section>

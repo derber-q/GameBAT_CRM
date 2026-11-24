@@ -1,0 +1,70 @@
+{% extends 'digital_sales/base.html' %}
+{% block title %}Закупка {{ external.external_id }} · ReSOURCE{% endblock %}
+{% block content %}
+<div class="page-heading">
+<div>
+<h1>Закупка {{ external.external_id }}</h1>
+<p>API v2{% if sources %} + Telegram{% endif %} · {{ external.supplier }} · {{ external.status_label }}</p>
+</div>
+<a class="button button-secondary" href="{% url 'digital_sales:api_dashboard' %}">К сверке закупок</a>
+</div>
+<section class="panel">
+<h2>Идентификаторы и состояние</h2>
+<p>client_order_id: {{ external.client_order_id|default:'Не передан' }} · {% if external.intent_id %}Исполнитель автономного магазина{% else %}Обнаружен вне автономного магазина{% endif %}</p>
+<p>Подтверждённая сумма API: {{ external.charged_total|default_if_none:'Неизвестна' }} ₽ · Котировка: {{ external.quoted_total|default_if_none:'Неизвестна' }} ₽</p>
+<p>Последняя проверка: {{ external.last_success_at|default:'Нет данных' }} · Следующая: {{ external.next_at|default:'Не назначена' }}</p>{% if external.error_category %}<p class="digital-warning">API недоступен / ответ требует проверки: {{ external.error_category }}</p>{% endif %}{% if perms.digital_sales.configure_digital_bot %}<form method="post">{% csrf_token %}<button name="action" value="rescan" class="button">Проверить этот заказ через API</button>
+</form>{% endif %}</section>
+<section class="panel">
+<h2>Позиции и финансовое покрытие</h2>
+<p>{% if needs_review %}Обнаружено расхождение — требуется проверка.{% elif not positions %}Не хватает состава; ожидает данных API.{% else %}Позиции получены. Учтённые суммы и состояние сопоставления указаны ниже.{% endif %}</p>
+<p>API передаёт идентификаторы и стоимость партии. Названия уточняются из Telegram или снимка собственного магазина.</p>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>purchase_id / line_id</th>
+<th>Заказ CRM / источник связи</th>
+<th>Количество / стоимость партии</th>
+<th>Статус / оплата поставщику</th>
+<th>Учтённый расход</th>
+<th>Результат</th>
+</tr>
+</thead>
+<tbody>{% for row in positions %}<tr>
+<td>{{ row.purchase_id }}<small>{{ row.line_id }}</small>
+</td>
+<td>{% if row.digital_order_id %}<a href="{% url 'digital_sales:order' row.digital_order_id %}">№{{ row.digital_order_id }}</a>{% else %}Ожидает сопоставления{% endif %}<small>{{ row.match_method|default:'Связь не подтверждена' }}</small>
+</td>
+<td>{{ row.quantity }} / {{ row.cost }} ₽</td>
+<td>{{ row.status_label }} / {{ row.paid|yesno:'Оплачен,Не оплачен' }}</td>
+<td>{% if row.accounted_purchase_id %}Расход №{{ row.accounted_purchase_id }} · покрытие {{ row.accounted_amount }} ₽{% if row.cost_difference != None %}<small>Разница API − учёт: {{ row.cost_difference }} ₽</small>{% endif %}{% else %}Не проведён / ожидает проверки{% endif %}</td>
+<td>{% if row.encrypted_result and perms.digital_sales.view_digital_secrets %}<form method="post" action="{% url 'digital_sales:api_reveal' row.pk %}" target="_blank">{% csrf_token %}<button class="button button-small">Открыть защищённый результат</button>
+</form>{% else %}Не получен / нет права просмотра{% endif %}</td>
+</tr>{% empty %}<tr>
+<td colspan="6">Позиции ещё не получены.</td>
+</tr>{% endfor %}</tbody>
+</table>
+</div>
+</section>
+<section class="panel">
+<h2>Расхождения</h2>{% for issue in conflicts %}<div>
+<p>
+<b>{{ issue.kind_label }}</b> <small>{{ issue.kind }}</small> · CRM {{ issue.digital_order_id|default:'Группа' }} · {{ issue.detail }}</p>{% if issue.resolved_at %}<p>Решение: {{ issue.resolution }} · {{ issue.resolved_by }} · {{ issue.resolved_at }}</p>{% elif perms.digital_sales.adjust_digital_balances and perms.digital_sales.configure_digital_bot %}<form method="post">{% csrf_token %}<input type="hidden" name="conflict" value="{{ issue.pk }}">
+<label>Результат сверки<input name="reason" required minlength="10" maxlength="500">
+</label>
+<label>
+<input type="checkbox" name="confirmed" value="yes" required> Проверил источники; сохранить текущий учёт без исправления денежных записей</label>
+<button class="button button-secondary" name="action" value="keep">Зафиксировать решение</button>
+</form>{% endif %}</div>{% empty %}<p>Расхождений нет.</p>{% endfor %}</section>
+{% if not external.intent_id and perms.digital_sales.configure_digital_bot and perms.digital_sales.create_digital_sales %}<section class="panel">
+<h2>Подтвердить точное сопоставление</h2>
+<p>Совпадение только названия, суммы и времени недостаточно. Финансовые дубли этим действием не исправляются.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}<button class="button" name="action" value="match">Связать с существующим заказом</button>
+</form>
+<p>Действующие входящие заказы для проверки:</p>{% for order in candidates %}<p>
+<a href="{% url 'digital_sales:order' order.pk %}">№{{ order.pk }}</a> · {% for ref in order.references.all %}#{{ ref.number }} {% endfor %} · {{ order.cost_label }}</p>{% endfor %}</section>{% endif %}
+<section class="panel">
+<h2>История источников</h2>{% for source in sources %}<p>Telegram №{{ source.message_id }} · {{ source.occurred_at }} · {{ source.kind }} · <a href="{% url 'digital_sales:order' source.order_id %}">CRM №{{ source.order_id }}</a>
+</p>{% empty %}<p>Только API: сообщения Telegram ещё не сопоставлены.</p>{% endfor %}{% for observation in observations %}<p>Наблюдение API №{{ observation.pk }} · {{ observation.received_at }} · {{ observation.fingerprint|slice:':12' }}</p>{% endfor %}</section>
+{% include 'digital_sales/_api_financial_actions.html' %}
+{% endblock %}

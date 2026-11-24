@@ -70,16 +70,32 @@ class DebtAdjustmentForm(SingleWarehouseInitialMixin, forms.Form):
 
 class PrepaymentForm(SingleWarehouseInitialMixin, forms.Form):
     warehouse = forms.ModelChoiceField(label="Склад", queryset=Warehouse.objects.all())
+    direction = forms.ChoiceField(label="Изменение предоплаты", required=False, initial="increase",
+        choices=(("increase", "+ Увеличить"), ("decrease", "− Уменьшить")), widget=forms.RadioSelect)
     amount = forms.DecimalField(label="Сумма, ₽", max_digits=20, decimal_places=2,
         min_value=Decimal("0.01"), localize=True,
         widget=forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}))
-    money_source_type = forms.ChoiceField(label="Куда поступили деньги", choices=[
+    money_source_type = forms.ChoiceField(label="Движение денег", choices=[
         ("cash", "Касса склада"), ("safe", "Сейф склада"), ("bank", "Банковский перевод"),
-    ])
-    comment = forms.CharField(label="Комментарий", required=False, widget=forms.Textarea(attrs={"rows": 2}))
+        ("offset", "Без движения денег — корректировка"),
+    ], help_text="При увеличении — поступление, при уменьшении — выдача. Корректировка без движения денег доступна при уменьшении.")
+    comment = forms.CharField(label="Комментарий", required=False, widget=forms.Textarea(attrs={"rows": 2}),
+                             help_text="Обязателен при уменьшении предоплаты.")
     operation_key = forms.UUIDField(initial=uuid.uuid4, widget=forms.HiddenInput)
 
     def __init__(self, *args, transfer=False, **kwargs):
         super().__init__(*args, **kwargs)
         if transfer:
             self.fields.pop("money_source_type")
+            self.fields.pop("direction")
+            self.fields["comment"].help_text = ""
+
+    def clean(self):
+        data = super().clean()
+        direction = data.get("direction") or "increase"
+        data["direction"] = direction
+        if direction == "decrease" and not data.get("comment"):
+            self.add_error("comment", "Для уменьшения предоплаты укажите комментарий.")
+        if direction == "increase" and data.get("money_source_type") == "offset":
+            self.add_error("money_source_type", "Корректировка без движения денег доступна только при уменьшении.")
+        return data

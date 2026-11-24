@@ -10,6 +10,7 @@ from django.core.exceptions import ImproperlyConfigured
 BASE_DIR = Path(__file__).resolve().parent.parent
 from .environments import selected_mode
 GAMEBAT_ENV = selected_mode()
+DIGITAL_PURCHASE_SYNC_AVAILABLE = os.environ.get('GAMEBAT_DIGITAL_PURCHASE_SYNC', '0') == '1'
 LABEL_PRINTER_CONFIG_PATH = BASE_DIR / '.label-printer.json'
 LABEL_PRINT_BACKEND = os.environ.get('GAMEBAT_PRINT_BACKEND', 'native')
 PRINT_AGENT_ID = os.environ.get('GAMEBAT_PRINT_AGENT_ID', '')

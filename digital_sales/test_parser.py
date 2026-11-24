@@ -13,6 +13,21 @@ def checklist(rows=None, total='844', balance='11677'):
 
 
 class ParserTests(SimpleTestCase):
+    def test_supplier_cancellation_preserves_number_and_is_not_goods(self):
+        result = parse('❌ @GameBAT_Store | Заказ #9645 отменён\n💰 Сумма заказа возвращена на баланс')
+        self.assertIsNotNone(result)
+        self.assertEqual(result['kind'], 'cancelled')
+        self.assertEqual(result['numbers'], ['9645'])
+        self.assertIsNone(parse('Почему заказ #9645 отменён?'))
+
+    def test_accepted_order_preserves_number_without_inventing_cost_or_readiness(self):
+        result = parse('⏳ Заказ #9362 принят в работу! ⏳\n• Игра PS — тестовый товар')
+        self.assertEqual(result['kind'], 'pending')
+        self.assertEqual(result['numbers'], ['9362'])
+        self.assertNotIn('total', result)
+        self.assertNotIn('items', result)
+        self.assertIsNone(parse('> ⏳ Заказ #9362 принят в работу!'))
+
     def test_completed_goods_can_be_purchased_on_credit(self):
         result = parse(checklist(balance='-100').replace('Оплата: ✅ Получена', 'Оплата: ⏳ Ожидается'))
         self.assertEqual(result['issues'], [])

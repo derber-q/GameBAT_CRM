@@ -2,8 +2,12 @@
 from decimal import Decimal
 
 
-def new_account_fee(buyer_name):
+def new_account_fee(buyer_name='', *, retail=False):
     """Действующие доплаты; неизвестному покупателю доплата не назначается автоматически."""
-    fees = {'gns': '150', 'подписки gns': '150', 'играть': '100', 'подписки играть': '100'}
+    if retail:
+        from .models import RetailPricingSettings
+        return RetailPricingSettings.objects.filter(pk=1).values_list('new_account_fee',flat=True).first()
+    fees = {'gns': '150', 'подписки gns': '150', 'играть': '100', 'подписки играть': '100',
+            'playbox': '100', 'подписки playbox': '100'}
     value = fees.get(' '.join(str(buyer_name).casefold().split()))
     return Decimal(value) if value is not None else None

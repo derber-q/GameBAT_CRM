@@ -18,6 +18,9 @@ def requires_document(page):
 def finish(job, category=''):
     from telegram_bots.jobs import finish_job
     states = list(PageDelivery.objects.filter(job=job).values_list('state', flat=True))
+    link=BotBundle.objects.filter(job=job).first()
+    if link and link.guide_state not in ('done','skipped'):
+        states.append('uncertain' if link.guide_state in ('sending','uncertain') else 'pending')
     state = ('done' if states and all(s == 'done' for s in states) else
              'uncertain' if any(s in ('sending', 'uncertain') for s in states) else
              'partial' if 'done' in states else 'error')
@@ -33,6 +36,12 @@ def notify_result(job, client):
         known = list(PageDelivery.objects.filter(job=job, state='done').order_by('page__index').values_list('page__index', flat=True))
         done = len(known)
         total = PageDelivery.objects.filter(job=job).count()
+        link=BotBundle.objects.filter(job=job).first()
+        if total and done==total and link and link.guide_state not in ('done','skipped'):
+            client.message(job.chat_id,'Все изображения прайса отправлены, но доставка инструкции не подтверждена. '
+                'Проверьте чат. Изображения повторно отправляться не будут.'+
+                (' Автоматического повтора неизвестной отправки инструкции не будет.' if link.guide_state in ('sending','uncertain') else ''))
+            return
         if not total:
             client.message(job.chat_id, 'Для этого покупателя пока нет блоков с заполненной наценкой. '
                 'Укажите общие или индивидуальные наценки в CRM.' if job.error_category == 'no_priced_blocks' else
@@ -50,6 +59,9 @@ def recover_job(job):
     for page in PageDelivery.objects.filter(job=job, state='sending'):
         page.state, page.error_category = 'uncertain', 'interrupted'
         page.save(update_fields=['state', 'error_category'])
+    link=BotBundle.objects.filter(job=job,guide_state='sending').first()
+    if link:
+        link.guide_state='uncertain'; link.save(update_fields=['guide_state'])
     finish(job, 'interrupted')
 
 
@@ -84,12 +96,17 @@ def run_job(job, client, *, owner=None):
             dispatch_started = True
             sender = client.image_document if requires_document(current.page) else client.photo
             response = sender(job.chat_id, current.page.filename, bytes(current.page.png),
-                              caption=page_caption(link.bundle, current.page, total))
+                              caption=page_caption(link.bundle, current.page, total,
+                                  buyer_balance=link.bundle.buyer.balance if link.bundle.buyer_id else None),
+                              parse_mode='HTML')
             if not isinstance(response, dict) or type(response.get('message_id')) is not int or response['message_id'] <= 0:
                 raise TelegramError('invalid_response', uncertain=True)
             current.state, current.message_id = 'done', response['message_id']
             current.save(update_fields=['state', 'message_id'])
             dispatch_started = False
+        if PageDelivery.objects.filter(job=job).exists() and not PageDelivery.objects.filter(job=job).exclude(state='done').exists():
+            from .instructions import send_instruction
+            send_instruction(link,client,job.chat_id,check=lambda:_check_job_access(job,owner))
         finish(job)
     except Exception as exc:
         category = (exc.category if isinstance(exc, (TelegramError, BotDenied)) else

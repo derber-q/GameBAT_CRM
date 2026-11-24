@@ -51,10 +51,11 @@ def trip_order_xlsx(lines):
 
 def supplier_order_xlsx(batch, supplier, lines, *, show_prices=True):
     return _trip_lines_xlsx((line for line in lines if line.quantity > 0),
-                            title="Заказ поставщику", show_prices=show_prices, show_codes=True)
+                            title="Заказ поставщику", show_prices=show_prices, show_codes=True, show_summary=True)
 
 
-def _trip_lines_xlsx(lines, *, title, show_prices, show_suppliers=False, show_codes=False, show_total=False):
+def _trip_lines_xlsx(lines, *, title, show_prices, show_suppliers=False, show_codes=False, show_total=False,
+                     show_summary=False):
     book = Workbook()
     sheet = book.active
     sheet.title = title
@@ -121,18 +122,28 @@ def _trip_lines_xlsx(lines, *, title, show_prices, show_suppliers=False, show_co
                 sheet.row_dimensions[row].height, 15 * len(wrap(line.supplier_names, 36)),
             )
     last_item_row = sheet.max_row
-    if show_total and show_prices:
+    # В итогах поставщика считаются только выгруженные положительные строки;
+    # позиции с разными сохранёнными ценами остаются отдельными позициями.
+    summary = []
+    if show_summary:
+        summary.extend([
+            ('Количество позиций', len(lines), '0'),
+            ('Количество товаров, шт.', sum(line.quantity for line in lines), '0'),
+        ])
+    if (show_total or show_summary) and show_prices:
         total = sum((line.supplier_price_aed_snapshot * line.quantity for line in lines), Decimal('0'))
+        summary.append(('Итого, AED', total, '#,##0.00####'))
+    for label, value, number_format in summary:
         row = sheet.max_row + 1
-        sheet.cell(row, 1, 'Итого, AED')
+        sheet.cell(row, 1, label)
         sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=article_column)
-        sheet.cell(row, price_column, total)
+        sheet.cell(row, price_column, value)
         sheet.merge_cells(start_row=row, start_column=price_column, end_row=row, end_column=len(headers))
         for cell in sheet[row]:
             cell.font = Font(bold=True, color='334660')
             cell.fill = PatternFill('solid', fgColor=LIGHT)
             cell.alignment = Alignment(horizontal='left' if cell.column == 1 else 'right', vertical='center')
-        sheet.cell(row, price_column).number_format = '#,##0.00####'
+        sheet.cell(row, price_column).number_format = number_format
         sheet.row_dimensions[row].height = 30
     widths = ([60, 36, 24] if show_codes else [60, 24]) + ([20] if show_prices else []) + [14] + ([42] if show_suppliers else [])
     for letter, width in zip('ABCDEF', widths):

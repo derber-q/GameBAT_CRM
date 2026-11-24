@@ -27,6 +27,23 @@ def api_row(**values):
 
 
 class ArithmeticTests(SimpleTestCase):
+    def test_sold_out_code_accepts_zero_maximum_without_changing_availability(self):
+        payload={'items':[api_row(type='code',available=False,min_quantity=1,max_quantity=0,quantity_step=1)],
+                 'page':1,'has_more':False}
+        offers,more=parse_page(payload,1)
+        self.assertFalse(more)
+        self.assertFalse(offers[0].available)
+        self.assertEqual(offers[0].attributes['limits'],
+                         {'min_quantity':1,'max_quantity':0,'quantity_step':1})
+
+    def test_zero_maximum_is_not_accepted_for_available_or_uncertain_products(self):
+        for available,high,low,step in ((True,0,1,1),(None,0,1,1),(False,-1,1,1),
+                (False,False,1,1),(False,'0',1,1),(False,0,0,1),(False,0,1,0),(False,1,2,1)):
+            with self.subTest(available=available,high=high,low=low,step=step),self.assertRaises(APIError) as error:
+                parse_page({'items':[api_row(available=available,max_quantity=high,
+                    min_quantity=low,quantity_step=step)],'page':1,'has_more':False},1)
+            self.assertEqual(error.exception.category,'invalid_limits')
+
     def setUp(self):
         self.enterContext(patch('digital_prices.provider.require_live_operation'))
         self.enterContext(patch('digital_prices.provider.slot', return_value=0))
@@ -416,6 +433,23 @@ class CatalogTests(TestCase):
 
 
 class TelegramBundleTests(TestCase):
+    def test_unknown_instruction_send_does_not_repeat_price_images(self):
+        from telegram_bots.jobs import run_job
+        from telegram_bots.client import TelegramError
+        from .models import BotBundle
+        bot,job=self.prepare_job()
+        client=Mock(); client.photo.return_value={'message_id':400}
+        client.call.side_effect=TelegramError('timeout',uncertain=True)
+        with patch('digital_prices.telegram.time.sleep'):
+            run_job(job,client,owner=bot.lease_owner)
+            run_job(job,client,owner=bot.lease_owner)
+        job.refresh_from_db()
+        self.assertEqual(job.state,'uncertain')
+        self.assertEqual(BotBundle.objects.get(job=job).guide_state,'uncertain')
+        self.assertEqual(client.call.call_count,1)
+        self.assertEqual(client.photo.call_count,PageDelivery.objects.filter(job=job).count())
+        self.assertIn('инструкции',client.message.call_args.args[1])
+
     setUp = CatalogTests.setUp
     import_rows = CatalogTests.import_rows
 
@@ -519,6 +553,7 @@ class TelegramBundleTests(TestCase):
         job = claim_job(bot.pk)
         client = Mock()
         client.photo.return_value = {'message_id': 400}
+        client.call.return_value = {'message_id': 401}
         run_job(job, client, owner=bot.lease_owner)
         job.refresh_from_db()
         self.assertEqual(job.state, 'done')

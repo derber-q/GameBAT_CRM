@@ -251,6 +251,13 @@ class Sale(models.Model):
         ]
 
     @property
+    def customer_display_name(self):
+        """Историческое название заказчика и текущее контактное лицо для интерфейса."""
+        name = self.partner_name_snapshot or (self.partner.name if self.partner_id else '')
+        contact = str(self.partner.contact_person or '').strip() if self.partner_id else ''
+        return f'{name} ({contact})' if contact and contact.casefold() != name.casefold() else name
+
+    @property
     def is_partner_debt(self):
         return self.payment_method == self.PaymentMethod.PARTNER_DEBT
 

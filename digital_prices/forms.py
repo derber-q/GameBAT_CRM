@@ -3,6 +3,13 @@ from .models import Product, ManualPriceEntry
 from .classification import COUNTRIES, region_code
 
 
+class RetailPricingForm(forms.Form):
+    revision = forms.IntegerField(widget=forms.HiddenInput)
+    new_account_fee = forms.DecimalField(label='Розничная доплата за новый аккаунт, ₽',
+        max_digits=20, decimal_places=2, min_value=0, required=False,
+        help_text='Пусто — доплата не определена, итог с новым аккаунтом вводится вручную. 0 — без доплаты.')
+
+
 class ConfigurationForm(forms.Form):
     revision = forms.IntegerField(widget=forms.HiddenInput)
     enabled = forms.BooleanField(label='Включить интеграцию', required=False)

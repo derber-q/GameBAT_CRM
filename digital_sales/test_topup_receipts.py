@@ -44,6 +44,60 @@ class ReceiptParserTests(SimpleTestCase):
 
 
 class ReceiptAccountingTests(TestCase):
+    def test_delivery_contains_direct_topup_button_and_click_credits_once(self):
+        import uuid
+        from datetime import timedelta
+        from unittest.mock import Mock
+        from telegram_bots.models import StaffBot,StaffBotAccess
+        from .delivery import deliver_one
+        from .reconciliation import handle
+        self.ingest('Баланс: 11418 руб')
+        owner=uuid.uuid4()
+        bot=StaffBot.objects.create(enabled=True,lease_owner=owner,lease_until=timezone.now()+timedelta(minutes=3))
+        access=StaffBotAccess.objects.create(bot=bot,user=self.owner,allowed=True,telegram_user_id=123)
+        observation=self.ingest(receipt())
+        client=Mock(); client.message.return_value={'message_id':12345}
+        self.assertTrue(deliver_one(client,bot_id=bot.pk,owner=owner))
+        button=client.message.call_args.args[2]['inline_keyboard'][0][0]
+        self.assertEqual(button['text'],'Пополнить баланс +244.00 ₽')
+        before=self.supplier.balance
+        self.assertEqual(before,Decimal('11418'))
+        handle(access,self.owner,{'data':button['callback_data']})
+        handle(access,self.owner,{'data':button['callback_data']})
+        self.assertEqual(self.supplier.balance,before+Decimal('244'))
+        self.assertEqual(BalanceMovement.objects.filter(kind='topup').count(),1)
+
+    def test_manual_corrections_show_review_action_without_second_credit(self):
+        from .reconciliation import handle,remind_pending_topups
+        from telegram_bots.models import StaffBot,StaffBotAccess
+        self.ingest('Баланс: 100 руб')
+        observation=self.ingest(receipt('200','300'))
+        move_balance(actor=self.owner,supplier_id=self.supplier.pk,amount='200',kind='adjustment',reason='Учтено вручную')
+        self.ingest('Баланс: 300 руб')
+        payload=card(observation)
+        self.assertIn('После этого сообщения в CRM внесены пополнения/корректировки',payload['text'])
+        button=payload['reply_markup']['inline_keyboard'][0][0]
+        self.assertEqual(button['text'],'Проверить пополнение')
+        before=list(BalanceMovement.objects.values_list('pk','delta'))
+        bot=StaffBot.objects.create(enabled=True)
+        access=StaffBotAccess.objects.create(bot=bot,user=self.owner,allowed=True,telegram_user_id=123)
+        checked=handle(access,self.owner,{'data':button['callback_data']})
+        self.assertIn('Проверить пополнение',str(checked))
+        self.assertEqual(list(BalanceMovement.objects.values_list('pk','delta')),before)
+        self.assertEqual(remind_pending_topups(bot_id=bot.pk,chat_id=123,update_id=100),0)
+
+    def test_review_button_cannot_bypass_reconciliation_permission(self):
+        from django.contrib.auth.models import Permission
+        from .reconciliation import handle
+        self.ingest('Баланс: 100 руб')
+        observation=self.ingest(receipt('200','300'))
+        user=get_user_model().objects.create_user('receipt-no-reconciliation')
+        user.user_permissions.add(Permission.objects.get(codename='telegram_digital_sales'))
+        reply=handle(None,user,{'data':f'dbalcheck:{observation.pk}'})
+        self.assertIn('Нет прав',reply['text'])
+        self.assertNotIn('reply_markup',reply)
+        self.assertFalse(BalanceMovement.objects.filter(kind='topup').exists())
+
     def test_pending_receipt_is_reminded_after_each_interaction_until_confirmation(self):
         from telegram_bots.models import StaffBot,StaffBotAccess
         from .models import Notification
@@ -89,7 +143,7 @@ class ReceiptAccountingTests(TestCase):
         enqueue.assert_called_once()
         self.assertEqual(self.supplier.balance, Decimal('11418'))
         self.assertFalse(DigitalOrder.objects.exists())
-        self.assertIn('Подтвердить пополнение',card(observation)['reply_markup']['inline_keyboard'][0][0]['text'])
+        self.assertIn('Пополнить баланс',card(observation)['reply_markup']['inline_keyboard'][0][0]['text'])
         movement = apply_topup(actor=self.owner,observation_id=observation.pk,displayed_amount='244')
         again = apply_topup(actor=self.owner,observation_id=observation.pk,displayed_amount='244')
         self.assertEqual(movement.pk,again.pk)

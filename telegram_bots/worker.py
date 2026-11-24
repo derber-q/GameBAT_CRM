@@ -179,6 +179,12 @@ def run_polling(bot_id, owner, stop, *, client_factory=TelegramClient, once=Fals
         if not _initialize_connection(client, bot_id, owner, stop, once=once, health=health):
             return
         try:
+            from .command_menu import configure_command_menu
+            configure_command_menu(client)
+        except TelegramError as exc:
+            # Недоступность настройки кнопки не останавливает приём заказов и команд.
+            log_telegram_error(bot_id, 'command_menu', exc)
+        try:
             notify_recovered_jobs(recovered, client)
         except TelegramError as exc:
             # Не повторяем неизвестную отправку, но продолжаем приём команд.

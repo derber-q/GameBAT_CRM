@@ -1,0 +1,169 @@
+"""Ответ к исходной заявке имеет приоритет; состав/время не объединяют денежные записи."""
+import re
+from datetime import timedelta
+from django.core.exceptions import ValidationError,PermissionDenied
+from django.db import transaction
+from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
+from .auto_pricing import normalized,identity,regions,context
+from .crypto import decrypt,encrypt
+from .models import DigitalOrder,SupplierMessage,AuditEvent,Notification
+from .request_models import CustomerRequest,CustomerRequestMessage
+from . import request_service as service
+
+
+def canonical(text):
+    value=normalized(text)
+    value=re.sub(r'(?<=[a-zа-я])(?=\d)|(?<=\d)(?=[a-zа-я])',' ',value)
+    for pattern,replacement in (
+        (r'\bделюкс\b','deluxe'),(r'\bэкстра\b','extra'),(r'\bэссеншиал\b','essential'),
+        (r'\b(?:еа|ea)\s*(?:плей|play)\b|\bеа\b','ea play'),(r'\bгта\b|\bgta\b','grand theft auto'),
+        (r'\bufc\s+vi\b','ufc 6'),(r'\bgrand theft auto vi\b','grand theft auto 6'),
+        (r'\bгод\b|\bна год\b','12 мес'),(r'\bпс\b','ps')):
+        value=re.sub(pattern,replacement,value)
+    return value
+
+
+def plans(text):
+    value=canonical(text)
+    months={int(v) for v in re.findall(r'(\d+)\s*мес',value)}
+    result=set()
+    for plan in ('deluxe','extra','essential','premium','ea play','game pass ultimate','game pass core'):
+        if plan in value:
+            duration=next(iter(months)) if len(months)==1 else None
+            result.add((plan,duration))
+    return result
+
+
+@sensitive_variables()
+def composition_matches(request,order):
+    original=decrypt(request.encrypted_text)['text']
+    # Сопоставляется описание утверждённого сообщения, а не изменённая заявка после отправки.
+    sent=CustomerRequestMessage.objects.filter(request=request,kind='supplier_order').first()
+    if sent and sent.encrypted_payload:
+        original=decrypt(sent.encrypted_payload)['text']
+    expected=canonical(original)
+    if re.search(r'[×xх]\s*[2-9]|\b[2-9]\d*\s*шт|\b(?:две|два|три|четыре)\b',expected): return False
+    wanted_plans=plans(original)
+    wanted_regions=regions(original)
+    if re.search(r'укр\b',expected): wanted_regions.add('sng')
+    hints,accounts=context(order)
+    actual_text='\n'.join([row['name'] for row in order.items]+hints)
+    known_games=r'grand theft auto\s+\d+|ufc\s+\d+'
+    if set(re.findall(known_games,expected))!=set(re.findall(known_games,canonical(actual_text))): return False
+    actual_plans=plans(actual_text)
+    if wanted_plans!=actual_plans: return False
+    for plan,duration in actual_plans:
+        if sum(1 for row in order.items if plan in canonical(row['name']))>1: return False
+    if wanted_regions and not wanted_regions<=regions(actual_text):
+        # Заголовок чек-листа передаёт регион внутренним маркером.
+        actual_regions={line.split(':',1)[1] for line in hints if line.startswith('_region:')}
+        if not wanted_regions<=actual_regions: return False
+    expected_new=bool(re.search(r'нов(?:ый|ом|ого)\s+акк',original,re.I))
+    if expected_new!=bool(accounts): return False
+    titles=[]
+    for row in order.items:
+        name=canonical(row['name'])
+        if name.startswith('новый акк') or plans(name): continue
+        # Название игры берётся из готовности, когда чек-лист содержит только «Игра PS · номинал».
+        if re.fullmatch(r'игра ps \d+',name):
+            matches=[line for line in hints if re.search(r'игра\s+ps',line,re.I) and not re.search(r'\d+\s+вал',line,re.I)]
+            if len(matches)!=1: return False
+            name=canonical(matches[0].split(',',1)[-1])
+        tokens=[token for token in name.split() if token not in {'игра','ps','playstation','edition','standard','издание','стандартное','новый','акк'}]
+        if not tokens or not all(token in expected.split() for token in tokens): return False
+        titles.append(name)
+    if not wanted_plans and not titles: return False
+    # Две разные игры с одинаковой краткой подписью не считаются доказанным составом.
+    return len(titles)==len(set(titles))
+
+
+def candidates_for(request):
+    start=request.sent_at or request.sending_at or request.created_at
+    return list(DigitalOrder.objects.filter(supplier_id=request.supplier_id,sale__isnull=True,
+        customer_request__isnull=True,created_at__gte=start-timedelta(minutes=3),
+        created_at__lte=start+timedelta(days=3)).exclude(source='api_v2').exclude(state='cancelled').prefetch_related('references').order_by('-pk')[:60])
+
+
+def profile_compatible(request,order):
+    if order.buyer_id is None and not order.is_retail: return True
+    return order.buyer_id==request.buyer_id and order.is_retail==request.is_retail
+
+
+def refresh(request,*,actor=None):
+    order=DigitalOrder.objects.select_for_update().get(pk=request.digital_order_id)
+    if request.state=='completed' or order.sale_id: return request
+    if not profile_compatible(request,order):
+        raise ValidationError('Заказ поставщика уже назначен другому покупателю.')
+    actor=actor or request.approved_by
+    from .services import select_buyer
+    order=select_buyer(actor=actor,order_id=order.pk,revision=order.revision,buyer_id=request.buyer_id,is_retail=request.is_retail)
+    if request.is_retail and request.final_price is not None and order.price_source!='manual':
+        from .services import save_draft
+        order=save_draft(actor=actor,order_id=order.pk,revision=order.revision,buyer_id=None,
+            is_retail=True,price=request.final_price)
+    request.order_revision=order.revision
+    if request.state!='changed': request.state='ready' if order.goods_received else 'linked'
+    if order.goods_received:
+        from .request_results import prepare_result
+        try:
+            request.encrypted_result=encrypt(prepare_result(order,request.number)); request.result_status='ready'
+        except ValidationError:
+            request.encrypted_result=''; request.result_status='review'
+    request.revision+=1; request.save()
+    for message in Notification.objects.filter(order=order,state='queued'):
+        message.state='revoked'; message.save(update_fields=['state'])
+    service.notify_staff(request)
+    return request
+
+
+@transaction.atomic
+def attach(request,order,*,method,actor=None):
+    if request.state=='cancelled': raise ValidationError('Заявка отменена.')
+    if request.state=='completed': return request
+    service.check_binding(request)
+    if request.digital_order_id not in (None,order.pk): raise ValidationError('Заявка уже связана с другим заказом.')
+    if not profile_compatible(request,order):
+        raise ValidationError('Заказ поставщика уже назначен другому покупателю.')
+    from .services import require
+    actor=require(actor or request.approved_by,*service.PERMISSIONS)
+    if (order.supplier_id!=request.supplier_id or order.source=='api_v2' or order.sale_id or order.processing_stopped
+            or CustomerRequest.objects.filter(digital_order=order).exclude(pk=request.pk).exists()):
+        raise ValidationError('Этот заказ поставщика нельзя назначить заявке.')
+    request.digital_order=order; request.match_method=method; request.save(update_fields=['digital_order','match_method','updated_at'])
+    AuditEvent.objects.create(order=order,actor=actor,kind='customer_request_linked',detail=f'request={request.pk}; method={method}')
+    return refresh(request,actor=actor)
+
+
+def _observe(order,event):
+    if not service.config() or not order: return
+    linked=CustomerRequest.objects.select_for_update().filter(digital_order=order).first()
+    if linked:
+        if linked.state!='completed': refresh(linked)
+        return
+    pending=CustomerRequest.objects.select_for_update().filter(supplier_id=order.supplier_id,
+        supplier_chat_id=event.chat_id,digital_order__isnull=True,state__in=['sending','sent','send_uncertain','changed'])
+    reply=event.parsed.get('reply_to_message_id')
+    direct=list(pending.filter(supplier_message_id=reply)) if reply else []
+    if len(direct)==1:
+        attach(direct[0],order,method='reply')
+        return
+    now=event.occurred_at
+    candidates=[]
+    for request in pending:
+        start=request.sent_at or request.sending_at
+        if start and start-timedelta(minutes=3)<=now<=start+timedelta(days=3) and composition_matches(request,order):
+            candidates.append(request)
+    if len(candidates)==1:
+        attach(candidates[0],order,method='composition')
+    elif len(candidates)>1:
+        AuditEvent.objects.create(order=order,kind='request_match_ambiguous',detail='requests='+','.join(str(row.pk) for row in candidates))
+        for request in candidates: service.notify_staff(request)
+
+
+def observe(order,event):
+    try:
+        with transaction.atomic(): _observe(order,event)
+    except (ValidationError,PermissionDenied):
+        # Оригинал поставщика и его финансовый учёт сохраняются независимо от новой заявки.
+        AuditEvent.objects.create(order=order,kind='request_matching_review',detail='Требуется проверка связи или прав сотрудника')

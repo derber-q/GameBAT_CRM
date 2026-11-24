@@ -18,7 +18,7 @@
       {% if can_change_debt %}
         <a class="button button-secondary button-small" href="{% url 'creditors:debt' creditor.pk %}">Изменить долг</a>
         {% if creditor.partner and not creditor.partner.is_archived %}
-          <a class="button button-secondary button-small" href="{% url 'creditors:prepayment' creditor.pk %}">Внести предоплату</a>
+          <a class="button button-secondary button-small" href="{% url 'creditors:prepayment' creditor.pk %}">Изменить предоплату</a>
           {% if creditor.current_debt < 0 %}<a class="button button-secondary button-small" href="{% url 'creditors:prepayment_transfer' creditor.pk %}">Долг → предоплата</a>{% endif %}
         {% endif %}
       {% endif %}

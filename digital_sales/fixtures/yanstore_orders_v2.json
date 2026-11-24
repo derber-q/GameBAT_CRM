@@ -1,0 +1,15 @@
+{
+  "telegram_references": ["6001", "6002", "9999"],
+  "pages": [{"orders": [{"order_id": "ov2_documented_example", "status": "completed"}], "page": 1, "has_more": false}],
+  "details": {
+    "ov2_documented_example": {
+      "ok": true, "order_id": "ov2_documented_example", "client_order_id": "documented-example",
+      "status": "completed", "created_at": 1793879700, "requested": 2, "completed": 2,
+      "currency": "rub", "quoted_total": 1400, "charged_total": 1400, "unconfirmed_items": [],
+      "items": [
+        {"line_id": "game", "purchase_id": 6001, "status": "completed", "paid": true, "price": 1000, "currency": "rub", "result": {"data": "SYNTHETIC PRIVATE RESULT"}},
+        {"line_id": "subscription", "purchase_id": 6002, "status": "completed", "paid": true, "price": 400, "currency": "rub", "result": {"data": "SYNTHETIC PRIVATE RESULT"}}
+      ]
+    }
+  }
+}

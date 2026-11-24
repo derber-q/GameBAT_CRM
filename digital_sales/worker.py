@@ -1,7 +1,9 @@
 """Независимый пассивный получатель с арендой, остановкой и фиксированным transport."""
 import base64
 from datetime import timedelta
+from html import escape
 import re
+import time
 from django.core.exceptions import ValidationError, ImproperlyConfigured
 from django.db import transaction, close_old_connections, OperationalError, connections
 from django.db.models import Q
@@ -12,14 +14,28 @@ from integrations.worker_runtime import AlreadyRunning
 from telegram_bots.client import TelegramClient, TelegramError
 from telegram_bots.connection import initialize_connection
 from .configuration import read_token, expected_status
-from .models import DigitalBot, SupplierMessage
+from .models import DigitalBot, SupplierMessage, Supplier, AuditEvent
 from .crypto import decrypt, encrypt
 from .ingestion import accept_update, _refresh
 
 MAX_FILE = 5 * 1024 * 1024
+ACCESS_CHECK_SECONDS = 60
+ACCESS_ERRORS = frozenset(('supplier_chat_access', 'supplier_chat_privacy'))
 
 
 class SupplierClient(TelegramClient):
+    def call(self, method, data=None, *, files=None):
+        field = {'sendMessage': 'text', 'editMessageText': 'text', 'sendPhoto': 'caption',
+                 'sendDocument': 'caption', 'editMessageCaption': 'caption'}.get(method)
+        if field and data and not data.get('parse_mode') and not data.get('entities') and not data.get('caption_entities'):
+            text = data.get(field)
+            pattern = r'(?<![\w-])D-[0-9]{6,}(?![\w-])'
+            if isinstance(text, str) and re.search(pattern, text):
+                # Экранируем исходник целиком: реквизиты и текст покупателя остаются буквальными.
+                text = re.sub(pattern, lambda match: '<code>'+match[0]+'</code>', escape(text))
+                data = {**data, field: text, 'parse_mode': 'HTML'}
+        return super().call(method, data, files=files)
+
     def download(self, file_id):
         require_live_operation('digital_file_download')
         metadata = self.call('getFile', {'file_id': file_id})
@@ -90,6 +106,53 @@ def download_one(client, owner):
                 _refresh(order)
 
 
+def _supplier_chat_error(client, me):
+    """Успешный getUpdates не доказывает доступ к сообщениям настроенного поставщика."""
+    chats = sorted({chat for supplier in Supplier.objects.all() for chat in supplier.chat_ids})
+    if not chats:
+        return ''
+    current = client.call('getMe')
+    if not isinstance(current, dict) or current.get('id') != me.get('id'):
+        raise TelegramError('wrong_bot')
+    for chat in chats:
+        try:
+            member = client.call('getChatMember', {'chat_id': chat, 'user_id': current['id']})
+        except TelegramError as exc:
+            if exc.category in ('forbidden', 'refused'):
+                return 'supplier_chat_access'
+            raise
+        if not isinstance(member, dict):
+            raise TelegramError('invalid_response')
+        status = member.get('status')
+        if status in ('administrator', 'creator'):
+            continue
+        if status != 'member' and not (status == 'restricted' and member.get('is_member') is True):
+            return 'supplier_chat_access'
+        if current.get('can_read_all_group_messages') is not True:
+            return 'supplier_chat_privacy'
+    return ''
+
+
+@retry_database_lock
+@transaction.atomic
+def _record_poll_result(access_error):
+    bot = DigitalBot.objects.select_for_update().get(pk=1)
+    previous = bot.error_category
+    bot.last_poll_at = timezone.now()
+    bot.error_category = access_error
+    if not access_error:
+        bot.last_success_at = bot.last_poll_at
+    if access_error and previous != access_error:
+        AuditEvent.objects.create(kind='supplier_access_lost', detail=access_error)
+        from .notifications import enqueue_alert
+        enqueue_alert(f'supplier_access:{access_error}:{bot.next_update_id}',
+            'Цифровой бот не может читать все сообщения группы поставщика. '
+            'Проверьте его присутствие в группе и Privacy Mode. Приём заказов не подтверждён.')
+    elif not access_error and previous in ACCESS_ERRORS:
+        AuditEvent.objects.create(kind='supplier_access_restored')
+    bot.save(update_fields=['last_poll_at', 'last_success_at', 'error_category'])
+
+
 def run_polling(owner, stop, *, client_factory=SupplierClient, once=False, health=None):
     require_live_operation('digital_polling')
     if expected_status() != 'required':
@@ -104,10 +167,19 @@ def run_polling(owner, stop, *, client_factory=SupplierClient, once=False, healt
         if me is None:
             return
         from .chat_balances import process_command, publish_one, recover_publications
-        from digital_prices.dispatch import recover_dispatches, publish_one as publish_price
+        from digital_prices.dispatch import recover_dispatches, ensure_latest_dispatches, publish_one as publish_price
         from digital_shop.telegram import process_one as process_shop_message
         from digital_shop.execution import process_one as process_purchase, publish_result, recover_results, poll_orders
         from digital_shop.models import ChatEvent, PurchaseIntent
+        from . import request_delivery
+        from .request_models import CustomerRequestMessage
+        from .request_service import config as request_config, ensure_staff as ensure_request_staff
+        request_delivery.recover(owner)
+        if request_config():
+            ensure_request_staff()
+            request_delivery.refresh_existing_cards()
+            request_delivery.configure_commands(client)
+            request_delivery.ensure_menus()
         recover_results()
         for event in ChatEvent.objects.filter(state='processing'):
             event.state, event.encrypted_payload = 'uncertain', ''
@@ -117,22 +189,28 @@ def run_polling(owner, stop, *, client_factory=SupplierClient, once=False, healt
             cart.state = 'credentials'
             cart.save(update_fields=['state'])
         failures = 0
+        next_access_check, access_error = 0, ''
         while not stop.is_set() and expected_status() == 'required':
             close_old_connections()
             lease(owner)
             try:
                 # Один исполнитель: незавершённый этап прошлого цикла мог остаться
                 # после ошибки БД уже после сетевой отправки. Не отправляем его вслепую.
+                request_delivery.recover(owner)
                 recover_publications()
                 recover_dispatches()
+                ensure_latest_dispatches()
                 bot = DigitalBot.objects.get(pk=1)
                 process_shop_message(client, renew=lambda: lease(owner))
                 lease(owner)
                 poll_orders(renew=lambda: lease(owner))
+                from .api_worker import sync_one
+                sync_one(renew=lambda: lease(owner))
                 lease(owner)
                 process_purchase(renew=lambda: lease(owner))
                 lease(owner)
                 publish_result(client)
+                request_delivery.publish_one(client,owner)
                 process_command(client, me.get('id'))
                 publish_one(client, owner=owner, bot_id=me.get('id'))
                 publish_price(client, owner=owner, bot_id=me.get('id'), renew=lambda: lease(owner))
@@ -140,6 +218,7 @@ def run_polling(owner, stop, *, client_factory=SupplierClient, once=False, healt
                 from digital_prices.models import BuyerPriceDispatch
                 busy = (BalanceChatCommand.objects.filter(state='queued').exists() or BalanceChatPublication.objects.filter(state='queued').exists()
                         or BuyerPriceDispatch.objects.filter(state__in=('queued', 'pinning')).exists()
+                        or CustomerRequestMessage.objects.filter(state='queued').exists()
                         or ChatEvent.objects.filter(state='queued').exists()
                         or PurchaseIntent.objects.filter(state__in=['queued', 'uncertain', 'processing', 'submitting']).exists())
                 updates = client.call('getUpdates', {'offset': bot.next_update_id, 'timeout': 1 if busy else 20, 'limit': 30,
@@ -151,13 +230,17 @@ def run_polling(owner, stop, *, client_factory=SupplierClient, once=False, healt
                         break
                     lease(owner)
                     accept_update(update, owner=owner)
+                    callback=update.get('callback_query') or {}
+                    if str(callback.get('data','')).startswith('dr:'):
+                        try: client.call('answerCallbackQuery',{'callback_query_id':callback['id']})
+                        except TelegramError: pass
                 download_one(client, owner)
-                bot.refresh_from_db()
-                bot.last_poll_at = bot.last_success_at = timezone.now()
-                bot.error_category = ''
-                bot.save(update_fields=['last_poll_at', 'last_success_at', 'error_category'])
+                if time.monotonic() >= next_access_check:
+                    access_error = _supplier_chat_error(client, me)
+                    next_access_check = time.monotonic() + ACCESS_CHECK_SECONDS
+                _record_poll_result(access_error)
                 if health:
-                    health.progress()
+                    health.progress(verified=not access_error, error=access_error)
                 failures = 0
             except (TelegramError, ImproperlyConfigured, ValidationError) as exc:
                 bot = DigitalBot.objects.get(pk=1)

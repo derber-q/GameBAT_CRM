@@ -4,7 +4,7 @@
 
 Справочник исходников и метаданных схемы, без рабочих записей/ключей. Перегенерация: `.venv/Scripts/python.exe scripts/build_technical_reference.py`.
 
-Конкретных собственных моделей: **186**.
+Конкретных собственных моделей: **200**.
 
 Метаданные моделей не показывают значения записей. `blank/null/editable` не заменяют ограничения формы, permissions и проверки сервиса. `on_delete=CASCADE` не означает разрешённое пользовательское удаление документа.
 
@@ -1554,7 +1554,7 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
 ## `creditors.PrepaymentTransaction` — операция предоплаты
 
-Отдельный журнал предоплаты: пополнение, внутренний перенос, оплата и её сторно.
+Журнал предоплаты: увеличение, уменьшение, перенос, оплата и её сторно.
 
 Таблица `creditors_prepaymenttransaction`; порядок `('-created_at', '-pk')`.
 
@@ -1562,7 +1562,7 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 | --- | --- | --- |
 | `id` | BigAutoField; null=False; blank=True; editable=True | ID |
 | `creditor` | ForeignKey; null=False; blank=False; editable=True | creditor → creditors.Creditor; on_delete=PROTECT |
-| `kind` | CharField; null=False; blank=False; editable=True; max_length=16 | Операция; choices: deposit → Внесение предоплаты; transfer → Перенос из отрицательного долга; payment → Оплата продажи предоплатой; reversal → Возврат предоплаты при отмене |
+| `kind` | CharField; null=False; blank=False; editable=True; max_length=16 | Операция; choices: deposit → Внесение предоплаты; decrease → Уменьшение предоплаты; transfer → Перенос из отрицательного долга; payment → Оплата продажи предоплатой; reversal → Возврат предоплаты при отмене |
 | `old_balance` | DecimalField; null=False; blank=False; editable=True; max_digits=20; decimal_places=2 | Предоплата до |
 | `new_balance` | DecimalField; null=False; blank=False; editable=True; max_digits=20; decimal_places=2 | Предоплата после |
 | `delta` | DecimalField; null=False; blank=False; editable=True; max_digits=20; decimal_places=2 | Изменение |
@@ -1581,7 +1581,7 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
 Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
-Ограничения: `[<CheckConstraint: condition=(AND: ('amount__gt', 0), ('new_balance__gte', 0), ('old_balance__gte', 0)) name='prepay_tx_positive_balances'>, <CheckConstraint: condition=(AND: ('delta', Round(F(new_balance) - F(old_balance), Value(2)))) name='prepay_tx_delta_matches'>, <CheckConstraint: condition=(OR: (AND: ('delta', <CombinedExpression: F(amount) * Value(-1)>), ('kind', 'payment')), (AND: ('delta', F(amount)), ('kind__in', ('deposit', 'transfer', 'reversal')))) name='prepay_tx_direction'>, <CheckConstraint: condition=(OR: (AND: ('cash_transaction__isnull', False), ('money_source_type__in', ('cash', 'safe'))), (AND: ('cash_transaction__isnull', True), ('money_source_type__in', ('bank', 'offset')))) name='prepay_tx_source_consistent'>]`; unique_together: `()`.
+Ограничения: `[<CheckConstraint: condition=(AND: ('amount__gt', 0), ('new_balance__gte', 0), ('old_balance__gte', 0)) name='prepay_tx_positive_balances'>, <CheckConstraint: condition=(AND: ('delta', Round(F(new_balance) - F(old_balance), Value(2)))) name='prepay_tx_delta_matches'>, <CheckConstraint: condition=(OR: (AND: ('delta', <CombinedExpression: F(amount) * Value(-1)>), ('kind__in', ('payment', 'decrease'))), (AND: ('delta', F(amount)), ('kind__in', ('deposit', 'transfer', 'reversal')))) name='prepay_tx_direction'>, <CheckConstraint: condition=(OR: (NOT (AND: ('kind', 'decrease'))), (NOT (AND: ('comment', '')))) name='prepay_decrease_comment_required'>, <CheckConstraint: condition=(OR: (AND: ('cash_transaction__isnull', False), ('money_source_type__in', ('cash', 'safe'))), (AND: ('cash_transaction__isnull', True), ('money_source_type__in', ('bank', 'offset')))) name='prepay_tx_source_consistent'>]`; unique_together: `()`.
 
 ## `price.PriceDocumentSettings` — настройки документов прайса
 
@@ -2870,7 +2870,7 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
 ## `digital_sales.DigitalOrder` — digital order
 
-DigitalOrder(id, supplier, buyer, is_retail, sale, source, state, items, cost, price, checklist_received, goods_received, review_reason, revision, comment, source_url, edited_by, confirmed_by, confirmed_at, ignored_at, ignored_by, creation_key, created_at, updated_at)
+DigitalOrder(id, supplier, buyer, is_retail, sale, source, state, items, cost, price, price_source, price_calculation, checklist_received, goods_received, review_reason, revision, comment, source_url, edited_by, confirmed_by, confirmed_at, ignored_at, ignored_by, creation_key, created_at, updated_at)
 
 Таблица `digital_sales_digitalorder`; порядок `['-created_at', '-pk']`.
 
@@ -2881,11 +2881,13 @@ DigitalOrder(id, supplier, buyer, is_retail, sale, source, state, items, cost, p
 | `buyer` | ForeignKey; null=True; blank=True; editable=True | Покупатель → digital_sales.Buyer; on_delete=PROTECT |
 | `is_retail` | BooleanField; null=False; blank=False; editable=True | Розничный покупатель без баланса |
 | `sale` | OneToOneField; null=True; blank=True; editable=True | sale → sales.Sale; on_delete=PROTECT |
-| `source` | CharField; null=False; blank=False; editable=True; max_length=16 | source; choices: telegram → Telegram; manual → Создана вручную; api_v2 → Магазин API v2 |
+| `source` | CharField; null=False; blank=False; editable=True; max_length=16 | source; choices: telegram → Telegram; manual → Создана вручную; api_v2 → Магазин API v2; api_import → Обнаружен в API v2 |
 | `state` | CharField; null=False; blank=False; editable=True; max_length=16 | state; choices: checklist → Ожидает чек-лист; goods → Ожидает готовности; review → Требует проверки; ready → Ожидает оформления; sale → Продажа создана; completed → Продажа завершена; cancelled → Продажа отменена |
 | `items` | JSONField; null=False; blank=False; editable=True | items |
 | `cost` | DecimalField; null=False; blank=False; editable=True; max_digits=20; decimal_places=2 | cost |
 | `price` | DecimalField; null=True; blank=True; editable=True; max_digits=20; decimal_places=2 | Общая цена продажи |
+| `price_source` | CharField; null=False; blank=True; editable=True; max_length=12 | Источник цены; choices: auto → Автоматически из прайса; manual → Введена сотрудником |
+| `price_calculation` | JSONField; null=False; blank=True; editable=True | Снимок автоматического расчёта |
 | `checklist_received` | BooleanField; null=False; blank=False; editable=True | checklist received |
 | `goods_received` | BooleanField; null=False; blank=False; editable=True | goods received |
 | `review_reason` | CharField; null=False; blank=True; editable=True; max_length=300 | review reason |
@@ -3084,7 +3086,7 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
 ## `digital_sales.BuyerBalanceChat` — buyer balance chat
 
-Только явно выбранная группа получает баланс одного цифрового покупателя.
+Привязка оптового чата к покупателю либо розничный чат без счёта.
 
 Таблица `digital_sales_buyerbalancechat`; порядок `[]`.
 
@@ -3093,6 +3095,7 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 | `chat_id` | BigIntegerField; null=False; blank=False; editable=True | chat id |
 | `title` | CharField; null=False; blank=False; editable=True; max_length=255 | title |
 | `buyer` | OneToOneField; null=True; blank=True; editable=True | buyer → digital_sales.Buyer; on_delete=PROTECT |
+| `is_retail` | BooleanField; null=False; blank=False; editable=True | Розничный чат без баланса |
 | `can_pin` | BooleanField; null=False; blank=False; editable=True | can pin |
 | `can_delete` | BooleanField; null=False; blank=False; editable=True | can delete |
 | `message_id` | BigIntegerField; null=True; blank=True; editable=True | message id |
@@ -3101,7 +3104,7 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
 Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
-Ограничения: `[<CheckConstraint: condition=(AND: ('chat_id__lt', 0)) name='digital_balance_group_only'>]`; unique_together: `()`.
+Ограничения: `[<CheckConstraint: condition=(AND: ('chat_id__lt', 0)) name='digital_balance_group_only'>, <CheckConstraint: condition=(OR: ('is_retail', False), ('buyer__isnull', True)) name='digital_retail_chat_no_wallet'>]`; unique_together: `()`.
 
 ## `digital_sales.BalanceChatCommand` — balance chat command
 
@@ -3145,6 +3148,301 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 | `attempts` | PositiveSmallIntegerField; null=False; blank=False; editable=True | attempts |
 | `next_attempt_at` | DateTimeField; null=True; blank=True; editable=True | next attempt at |
 | `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[]`; unique_together: `[]`.
+
+## `digital_sales.PurchaseSyncConfig` — purchase sync config
+
+PurchaseSyncConfig(id, supplier, enabled, numbers_verified, identity_evidence, actor, revision, page, phase, next_at, history_completed_at, lease_owner, lease_until, last_success_at, error_category)
+
+Таблица `digital_sales_purchasesyncconfig`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `supplier` | OneToOneField; null=False; blank=False; editable=True | supplier → digital_sales.Supplier; on_delete=PROTECT |
+| `enabled` | BooleanField; null=False; blank=False; editable=True | Обнаруживать закупки API |
+| `numbers_verified` | BooleanField; null=False; blank=False; editable=True | Семантика номеров подтверждена |
+| `identity_evidence` | CharField; null=False; blank=True; editable=True; max_length=500 | Основание сопоставления номеров |
+| `actor` | ForeignKey; null=True; blank=False; editable=True | actor → accounts.User; on_delete=PROTECT |
+| `revision` | PositiveBigIntegerField; null=False; blank=False; editable=True | revision |
+| `page` | PositiveIntegerField; null=False; blank=False; editable=True | page |
+| `phase` | PositiveSmallIntegerField; null=False; blank=False; editable=True | phase |
+| `next_at` | DateTimeField; null=True; blank=False; editable=True | next at |
+| `history_completed_at` | DateTimeField; null=True; blank=False; editable=True | history completed at |
+| `lease_owner` | UUIDField; null=True; blank=False; editable=True; max_length=32 | lease owner |
+| `lease_until` | DateTimeField; null=True; blank=False; editable=True | lease until |
+| `last_success_at` | DateTimeField; null=True; blank=False; editable=True | last success at |
+| `error_category` | CharField; null=False; blank=True; editable=True; max_length=40 | error category |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<UniqueConstraint: fields=('enabled',) name='digital_single_active_sync' condition=(AND: ('enabled', True))>]`; unique_together: `()`.
+
+## `digital_sales.ExternalOrder` — external order
+
+ExternalOrder(id, supplier, external_id, client_order_id, occurred_at, intent, status, charged_total, quoted_total, fingerprint, list_fingerprint, poll_priority, owner_refresh_requested, next_at, last_success_at, error_category, created_at)
+
+Таблица `digital_sales_externalorder`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `supplier` | ForeignKey; null=False; blank=False; editable=True | supplier → digital_sales.Supplier; on_delete=PROTECT |
+| `external_id` | CharField; null=False; blank=False; editable=True; max_length=128 | external id |
+| `client_order_id` | CharField; null=False; blank=True; editable=True; max_length=128 | client order id |
+| `occurred_at` | DateTimeField; null=True; blank=False; editable=True | occurred at |
+| `intent` | OneToOneField; null=True; blank=False; editable=True | intent → digital_shop.PurchaseIntent; on_delete=PROTECT |
+| `status` | CharField; null=False; blank=True; editable=True; max_length=32 | status |
+| `charged_total` | DecimalField; null=True; blank=False; editable=True; max_digits=20; decimal_places=2 | charged total |
+| `quoted_total` | DecimalField; null=True; blank=False; editable=True; max_digits=20; decimal_places=2 | quoted total |
+| `fingerprint` | CharField; null=False; blank=True; editable=True; max_length=64 | fingerprint |
+| `list_fingerprint` | CharField; null=False; blank=True; editable=True; max_length=64 | list fingerprint |
+| `poll_priority` | PositiveSmallIntegerField; null=False; blank=False; editable=True | poll priority |
+| `owner_refresh_requested` | BooleanField; null=False; blank=False; editable=True | owner refresh requested |
+| `next_at` | DateTimeField; null=True; blank=False; editable=True | next at |
+| `last_success_at` | DateTimeField; null=True; blank=False; editable=True | last success at |
+| `error_category` | CharField; null=False; blank=True; editable=True; max_length=40 | error category |
+| `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<UniqueConstraint: fields=('supplier', 'external_id') name='digital_api_order_once'>]`; unique_together: `()`.
+
+## `digital_sales.ExternalPurchase` — external purchase
+
+ExternalPurchase(id, supplier, external_order, purchase_id, line_id, digital_order, accounted_purchase, shop_line, cost, quantity, status, paid, encrypted_result, identity_confirmed, match_method, accounted_amount)
+
+Таблица `digital_sales_externalpurchase`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `supplier` | ForeignKey; null=False; blank=False; editable=True | supplier → digital_sales.Supplier; on_delete=PROTECT |
+| `external_order` | ForeignKey; null=False; blank=False; editable=True | external order → digital_sales.ExternalOrder; on_delete=PROTECT |
+| `purchase_id` | CharField; null=False; blank=False; editable=True; max_length=40 | purchase id |
+| `line_id` | CharField; null=False; blank=False; editable=True; max_length=128 | line id |
+| `digital_order` | ForeignKey; null=True; blank=False; editable=True | digital order → digital_sales.DigitalOrder; on_delete=PROTECT |
+| `accounted_purchase` | ForeignKey; null=True; blank=False; editable=True | accounted purchase → digital_sales.SupplierPurchase; on_delete=PROTECT |
+| `shop_line` | OneToOneField; null=True; blank=False; editable=True | shop line → digital_shop.PurchaseLine; on_delete=PROTECT |
+| `cost` | DecimalField; null=False; blank=False; editable=True; max_digits=20; decimal_places=2 | cost |
+| `quantity` | PositiveIntegerField; null=False; blank=False; editable=True | quantity |
+| `status` | CharField; null=False; blank=False; editable=True; max_length=20 | status |
+| `paid` | BooleanField; null=False; blank=False; editable=True | paid |
+| `encrypted_result` | TextField; null=False; blank=True; editable=True | encrypted result |
+| `identity_confirmed` | BooleanField; null=False; blank=False; editable=True | identity confirmed |
+| `match_method` | CharField; null=False; blank=True; editable=True; max_length=12 | match method |
+| `accounted_amount` | DecimalField; null=True; blank=False; editable=True; max_digits=20; decimal_places=2 | accounted amount |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<UniqueConstraint: fields=('supplier', 'purchase_id') name='digital_api_purchase_once'>, <UniqueConstraint: fields=('external_order', 'line_id') name='digital_api_order_line_once'>]`; unique_together: `()`.
+
+## `digital_sales.ApiObservation` — api observation
+
+ApiObservation(id, external_order, fingerprint, encrypted_payload, received_at)
+
+Таблица `digital_sales_apiobservation`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `external_order` | ForeignKey; null=False; blank=False; editable=True | external order → digital_sales.ExternalOrder; on_delete=PROTECT |
+| `fingerprint` | CharField; null=False; blank=False; editable=True; max_length=64 | fingerprint |
+| `encrypted_payload` | TextField; null=False; blank=False; editable=True | encrypted payload |
+| `received_at` | DateTimeField; null=False; blank=True; editable=False | received at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<UniqueConstraint: fields=('external_order', 'fingerprint') name='digital_api_observation_once'>]`; unique_together: `()`.
+
+## `digital_sales.ApiConflict` — api conflict
+
+ApiConflict(id, external_order, digital_order, kind, fingerprint, detail, created_at, resolved_at, resolved_by, resolution, resolution_code)
+
+Таблица `digital_sales_apiconflict`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `external_order` | ForeignKey; null=False; blank=False; editable=True | external order → digital_sales.ExternalOrder; on_delete=PROTECT |
+| `digital_order` | ForeignKey; null=True; blank=False; editable=True | digital order → digital_sales.DigitalOrder; on_delete=PROTECT |
+| `kind` | CharField; null=False; blank=False; editable=True; max_length=40 | kind |
+| `fingerprint` | CharField; null=False; blank=False; editable=True; max_length=64 | fingerprint |
+| `detail` | JSONField; null=False; blank=False; editable=True | detail |
+| `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
+| `resolved_at` | DateTimeField; null=True; blank=False; editable=True | resolved at |
+| `resolved_by` | ForeignKey; null=True; blank=False; editable=True | resolved by → accounts.User; on_delete=PROTECT |
+| `resolution` | CharField; null=False; blank=True; editable=True; max_length=500 | resolution |
+| `resolution_code` | CharField; null=False; blank=True; editable=True; max_length=20 | resolution code |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<UniqueConstraint: fields=('external_order', 'fingerprint') name='digital_api_conflict_once'>]`; unique_together: `()`.
+
+## `digital_sales.MessageOrderLink` — message order link
+
+MessageOrderLink(id, message, order)
+
+Таблица `digital_sales_messageorderlink`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `message` | ForeignKey; null=False; blank=False; editable=True | message → digital_sales.SupplierMessage; on_delete=PROTECT |
+| `order` | ForeignKey; null=False; blank=False; editable=True | order → digital_sales.DigitalOrder; on_delete=PROTECT |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<UniqueConstraint: fields=('message', 'order') name='digital_api_message_link_once'>]`; unique_together: `()`.
+
+## `digital_sales.CustomerRequestConfig` — customer request config
+
+CustomerRequestConfig(id, enabled, supplier, supplier_chat_id)
+
+Таблица `digital_sales_customerrequestconfig`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | PositiveSmallIntegerField; null=False; blank=False; editable=False | id |
+| `enabled` | BooleanField; null=False; blank=False; editable=True | enabled |
+| `supplier` | ForeignKey; null=True; blank=False; editable=True | supplier → digital_sales.Supplier; on_delete=PROTECT |
+| `supplier_chat_id` | BigIntegerField; null=True; blank=False; editable=True | supplier chat id |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[]`; unique_together: `[]`.
+
+## `digital_sales.CustomerRequest` — customer request
+
+CustomerRequest(id, chat, buyer, is_retail, buyer_name, final_price, final_price_message_id, sender_id, sender_name, sender_username, original_chat_id, original_chat_username, original_message_id, original_update_id, encrypted_text, fingerprint, state, revision, supplier, supplier_chat_id, supplier_message_id, sent_at, sending_at, approved_by, digital_order, match_method, order_revision, encrypted_result, result_status, created_at, updated_at)
+
+Таблица `digital_sales_customerrequest`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `chat` | ForeignKey; null=False; blank=False; editable=True | chat → digital_sales.BuyerBalanceChat; on_delete=PROTECT |
+| `buyer` | ForeignKey; null=True; blank=True; editable=True | buyer → digital_sales.Buyer; on_delete=PROTECT |
+| `is_retail` | BooleanField; null=False; blank=False; editable=True | is retail |
+| `buyer_name` | CharField; null=False; blank=False; editable=True; max_length=180 | buyer name |
+| `final_price` | DecimalField; null=True; blank=True; editable=True; max_digits=20; decimal_places=2 | final price |
+| `final_price_message_id` | BigIntegerField; null=True; blank=False; editable=True | final price message id |
+| `sender_id` | BigIntegerField; null=False; blank=False; editable=True | sender id |
+| `sender_name` | CharField; null=False; blank=False; editable=True; max_length=255 | sender name |
+| `sender_username` | CharField; null=False; blank=True; editable=True; max_length=64 | sender username |
+| `original_chat_id` | BigIntegerField; null=False; blank=False; editable=True | original chat id |
+| `original_chat_username` | CharField; null=False; blank=True; editable=True; max_length=64 | original chat username |
+| `original_message_id` | BigIntegerField; null=False; blank=False; editable=True | original message id |
+| `original_update_id` | BigIntegerField; null=False; blank=False; editable=True | original update id |
+| `encrypted_text` | TextField; null=False; blank=False; editable=True | encrypted text |
+| `fingerprint` | CharField; null=False; blank=False; editable=True; max_length=64 | fingerprint |
+| `state` | CharField; null=False; blank=False; editable=True; max_length=20 | state |
+| `revision` | PositiveIntegerField; null=False; blank=False; editable=True | revision |
+| `supplier` | ForeignKey; null=True; blank=False; editable=True | supplier → digital_sales.Supplier; on_delete=PROTECT |
+| `supplier_chat_id` | BigIntegerField; null=True; blank=False; editable=True | supplier chat id |
+| `supplier_message_id` | BigIntegerField; null=True; blank=False; editable=True | supplier message id |
+| `sent_at` | DateTimeField; null=True; blank=False; editable=True | sent at |
+| `sending_at` | DateTimeField; null=True; blank=False; editable=True | sending at |
+| `approved_by` | ForeignKey; null=True; blank=False; editable=True | approved by → accounts.User; on_delete=PROTECT |
+| `digital_order` | OneToOneField; null=True; blank=False; editable=True | digital order → digital_sales.DigitalOrder; on_delete=PROTECT |
+| `match_method` | CharField; null=False; blank=True; editable=True; max_length=16 | match method |
+| `order_revision` | PositiveIntegerField; null=True; blank=False; editable=True | order revision |
+| `encrypted_result` | TextField; null=False; blank=True; editable=True | encrypted result |
+| `result_status` | CharField; null=False; blank=True; editable=True; max_length=24 | result status |
+| `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
+| `updated_at` | DateTimeField; null=False; blank=True; editable=False | updated at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<UniqueConstraint: fields=('original_chat_id', 'original_message_id') name='digital_customer_request_original_once'>, <CheckConstraint: condition=(OR: (AND: ('buyer__isnull', True), ('is_retail', True)), (AND: ('buyer__isnull', False), ('is_retail', False))) name='digital_request_customer_profile'>, <CheckConstraint: condition=(OR: ('final_price__isnull', True), (AND: ('final_price__gt', 0), ('is_retail', True))) name='digital_request_retail_final_price'>]`; unique_together: `()`.
+
+## `digital_sales.CustomerRequestRevision` — customer request revision
+
+CustomerRequestRevision(id, request, fingerprint, encrypted_text, created_at)
+
+Таблица `digital_sales_customerrequestrevision`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `request` | ForeignKey; null=False; blank=False; editable=True | request → digital_sales.CustomerRequest; on_delete=PROTECT |
+| `fingerprint` | CharField; null=False; blank=False; editable=True; max_length=64 | fingerprint |
+| `encrypted_text` | TextField; null=False; blank=False; editable=True | encrypted text |
+| `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<UniqueConstraint: fields=('request', 'fingerprint') name='digital_customer_request_version_once'>]`; unique_together: `()`.
+
+## `digital_sales.CustomerRequestPrompt` — customer request prompt
+
+CustomerRequestPrompt(id, chat, sender_id, active, price_request, command_update_id, prompt_message_id, expires_at)
+
+Таблица `digital_sales_customerrequestprompt`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `chat` | ForeignKey; null=False; blank=False; editable=True | chat → digital_sales.BuyerBalanceChat; on_delete=PROTECT |
+| `sender_id` | BigIntegerField; null=False; blank=False; editable=True | sender id |
+| `active` | BooleanField; null=False; blank=False; editable=True | active |
+| `price_request` | ForeignKey; null=True; blank=False; editable=True | price request → digital_sales.CustomerRequest; on_delete=PROTECT |
+| `command_update_id` | BigIntegerField; null=False; blank=False; editable=True | command update id |
+| `prompt_message_id` | BigIntegerField; null=True; blank=False; editable=True | prompt message id |
+| `expires_at` | DateTimeField; null=False; blank=False; editable=True | expires at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<UniqueConstraint: fields=('chat', 'sender_id') name='digital_request_prompt_per_author'>]`; unique_together: `()`.
+
+## `digital_sales.CustomerRequestStaff` — customer request staff
+
+CustomerRequestStaff(id, access, private_chat_id, active, price_request, price_revision, expires_at)
+
+Таблица `digital_sales_customerrequeststaff`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `access` | OneToOneField; null=False; blank=False; editable=True | access → telegram_bots.StaffBotAccess; on_delete=PROTECT |
+| `private_chat_id` | BigIntegerField; null=False; blank=False; editable=True | private chat id |
+| `active` | BooleanField; null=False; blank=False; editable=True | active |
+| `price_request` | ForeignKey; null=True; blank=False; editable=True | price request → digital_sales.CustomerRequest; on_delete=PROTECT |
+| `price_revision` | PositiveIntegerField; null=True; blank=False; editable=True | price revision |
+| `expires_at` | DateTimeField; null=True; blank=False; editable=True | expires at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[]`; unique_together: `[]`.
+
+## `digital_sales.CustomerRequestMessage` — customer request message
+
+CustomerRequestMessage(id, request, access, buyer, chat_id, kind, part, event_key, encrypted_payload, state, message_id, attempts, owner, error_category, next_at, created_at, sent_at)
+
+Таблица `digital_sales_customerrequestmessage`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `request` | ForeignKey; null=True; blank=False; editable=True | request → digital_sales.CustomerRequest; on_delete=PROTECT |
+| `access` | ForeignKey; null=True; blank=False; editable=True | access → telegram_bots.StaffBotAccess; on_delete=PROTECT |
+| `buyer` | ForeignKey; null=True; blank=False; editable=True | buyer → digital_sales.Buyer; on_delete=PROTECT |
+| `chat_id` | BigIntegerField; null=False; blank=False; editable=True | chat id |
+| `kind` | CharField; null=False; blank=False; editable=True; max_length=24 | kind |
+| `part` | PositiveSmallIntegerField; null=False; blank=False; editable=True | part |
+| `event_key` | CharField; null=False; blank=False; editable=True; max_length=180 | event key |
+| `encrypted_payload` | TextField; null=False; blank=True; editable=True | encrypted payload |
+| `state` | CharField; null=False; blank=False; editable=True; max_length=16 | state |
+| `message_id` | BigIntegerField; null=True; blank=False; editable=True | message id |
+| `attempts` | PositiveSmallIntegerField; null=False; blank=False; editable=True | attempts |
+| `owner` | UUIDField; null=True; blank=False; editable=True; max_length=32 | owner |
+| `error_category` | CharField; null=False; blank=True; editable=True; max_length=40 | error category |
+| `next_at` | DateTimeField; null=True; blank=False; editable=True | next at |
+| `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
+| `sent_at` | DateTimeField; null=True; blank=False; editable=True | sent at |
 
 Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
@@ -3360,6 +3658,46 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
 Ограничения: `[]`; unique_together: `[]`.
 
+## `digital_prices.RetailMarkup` — retail markup
+
+Розничные значения; пустое поле наследует общую наценку.
+
+Таблица `digital_prices_retailmarkup`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `product` | OneToOneField; null=True; blank=True; editable=True | product → digital_prices.Product; on_delete=PROTECT |
+| `manual_entry` | OneToOneField; null=True; blank=True; editable=True | manual entry → digital_prices.ManualPriceEntry; on_delete=PROTECT |
+| `markup` | DecimalField; null=True; blank=True; editable=True; max_digits=20; decimal_places=2 | markup |
+| `markup_percent` | DecimalField; null=True; blank=True; editable=True; max_digits=8; decimal_places=2 | markup percent |
+| `markup_coefficient` | DecimalField; null=True; blank=True; editable=True; max_digits=20; decimal_places=4 | markup coefficient |
+| `revision` | PositiveIntegerField; null=False; blank=False; editable=True | revision |
+| `edited_by` | ForeignKey; null=False; blank=False; editable=True | edited by → accounts.User; on_delete=PROTECT |
+| `edited_at` | DateTimeField; null=False; blank=True; editable=False | edited at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<CheckConstraint: condition=(OR: (AND: ('manual_entry__isnull', True), ('product__isnull', False)), (AND: ('manual_entry__isnull', False), ('product__isnull', True))) name='digital_retail_one_target'>, <CheckConstraint: condition=(OR: ('markup__isnull', True), ('markup__gte', 0)) name='digital_retail_markup_positive'>, <CheckConstraint: condition=(OR: ('markup_percent__isnull', True), ('markup_percent__gte', 0)) name='digital_retail_percent_positive'>, <CheckConstraint: condition=(OR: ('markup_coefficient__isnull', True), ('markup_coefficient__gte', 0)) name='digital_retail_coefficient_positive'>]`; unique_together: `()`.
+
+## `digital_prices.RetailPricingSettings` — retail pricing settings
+
+RetailPricingSettings(id, new_account_fee, revision, edited_by, edited_at)
+
+Таблица `digital_prices_retailpricingsettings`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | PositiveSmallIntegerField; null=False; blank=False; editable=False | id |
+| `new_account_fee` | DecimalField; null=True; blank=True; editable=True; max_digits=20; decimal_places=2 | Доплата за новый аккаунт, ₽ |
+| `revision` | PositiveIntegerField; null=False; blank=False; editable=True | revision |
+| `edited_by` | ForeignKey; null=True; blank=False; editable=True | edited by → accounts.User; on_delete=PROTECT |
+| `edited_at` | DateTimeField; null=False; blank=True; editable=False | edited at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<CheckConstraint: condition=(OR: ('new_account_fee__isnull', True), ('new_account_fee__gte', 0)) name='digital_retail_account_fee_positive'>]`; unique_together: `()`.
+
 ## `digital_prices.PriceBundle` — price bundle
 
 PriceBundle(id, actor, buyer, buyer_name_snapshot, revision, created_at, source_at, public_snapshot)
@@ -3404,7 +3742,7 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
 ## `digital_prices.BotBundle` — bot bundle
 
-BotBundle(job, bundle)
+BotBundle(job, bundle, guide_state, guide_message_id)
 
 Таблица `digital_prices_botbundle`; порядок `[]`.
 
@@ -3412,6 +3750,8 @@ BotBundle(job, bundle)
 | --- | --- | --- |
 | `job` | OneToOneField; null=False; blank=False; editable=True | job → telegram_bots.StaffBotJob; on_delete=CASCADE |
 | `bundle` | ForeignKey; null=False; blank=False; editable=True | bundle → digital_prices.PriceBundle; on_delete=PROTECT |
+| `guide_state` | CharField; null=False; blank=False; editable=True; max_length=12 | guide state |
+| `guide_message_id` | BigIntegerField; null=True; blank=False; editable=True | guide message id |
 
 Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
@@ -3465,6 +3805,8 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 | `chat` | ForeignKey; null=False; blank=False; editable=True | chat → digital_sales.BuyerBalanceChat; on_delete=PROTECT |
 | `actor` | ForeignKey; null=False; blank=False; editable=True | actor → accounts.User; on_delete=PROTECT |
 | `bundle` | ForeignKey; null=True; blank=False; editable=True | bundle → digital_prices.PriceBundle; on_delete=PROTECT |
+| `guide_state` | CharField; null=False; blank=False; editable=True; max_length=12 | guide state |
+| `guide_message_id` | BigIntegerField; null=True; blank=False; editable=True | guide message id |
 | `state` | CharField; null=False; blank=False; editable=True; max_length=12 | state |
 | `owner` | UUIDField; null=True; blank=False; editable=True; max_length=32 | owner |
 | `attempts` | PositiveSmallIntegerField; null=False; blank=False; editable=True | attempts |

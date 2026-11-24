@@ -20,6 +20,56 @@ from .models import BuyerPriceDispatch, CatalogState, Integration, PriceBundle, 
 
 
 class AutoDispatchTests(TestCase):
+    def test_instruction_timeout_never_repeats_images_or_unknown_guide(self):
+        enqueue_after_sync(self.job)
+        def call(method,*args,**kwargs):
+            if method=='sendMessage': raise TelegramError('timeout',uncertain=True)
+            return self.fake_call(method,*args,**kwargs)
+        self.client.call.side_effect=call
+        self.complete(); self.complete(); recover_dispatches()
+        row=BuyerPriceDispatch.objects.get()
+        self.assertEqual(row.state,'uncertain'); self.assertEqual(row.guide_state,'uncertain')
+        self.assertEqual(len(self.sent()),2)
+        self.assertEqual(sum(call.args[0]=='sendMessage' for call in self.client.call.call_args_list),1)
+
+    def test_instruction_definite_refusal_retries_only_the_guide(self):
+        enqueue_after_sync(self.job)
+        def call(method,*args,**kwargs):
+            if method=='sendMessage':
+                self.client.call.side_effect=self.fake_call
+                raise TelegramError('rate_limited')
+            return self.fake_call(method,*args,**kwargs)
+        self.client.call.side_effect=call
+        self.complete()
+        row=BuyerPriceDispatch.objects.get(); self.assertEqual(row.guide_state,'pending')
+        row.next_attempt_at=None; row.save(update_fields=['next_attempt_at'])
+        self.complete(); row.refresh_from_db()
+        self.assertEqual(row.state,'done'); self.assertEqual(row.guide_state,'done')
+        self.assertEqual(len(self.sent()),2)
+
+    def test_interrupted_guide_is_recovered_as_unknown(self):
+        enqueue_after_sync(self.job)
+        row=BuyerPriceDispatch.objects.get(); row.state='working'; row.guide_state='sending'; row.save()
+        recover_dispatches(); row.refresh_from_db()
+        self.assertEqual(row.guide_state,'uncertain'); self.assertEqual(row.state,'uncertain')
+
+    def test_historical_dispatch_does_not_send_new_instruction(self):
+        enqueue_after_sync(self.job)
+        row=BuyerPriceDispatch.objects.get(); row.guide_state='skipped'; row.save()
+        self.complete()
+        self.assertFalse(any(call.args[0]=='sendMessage' for call in self.client.call.call_args_list))
+
+    def test_instruction_is_sent_once_after_all_price_images(self):
+        enqueue_after_sync(self.job); self.complete(); self.complete()
+        calls=self.client.call.call_args_list
+        guides=[(index,call) for index,call in enumerate(calls) if call.args[0]=='sendMessage']
+        self.assertEqual(len(guides),1)
+        self.assertGreater(guides[0][0],max(index for index,call in enumerate(calls) if call.args[0] in ('sendPhoto','sendDocument')))
+        payload=guides[0][1].args[1]
+        self.assertIn('/new_order',payload['text']); self.assertIn('D-000003',payload['text'])
+        self.assertIn('ответом на ваш исходный запрос',payload['text'])
+        self.assertEqual(payload['parse_mode'],'HTML')
+
     def setUp(self):
         self.user = get_user_model().objects.create_superuser(username='auto-prices-owner')
         self.staff = StaffBot.objects.create(enabled=True)
@@ -81,6 +131,51 @@ class AutoDispatchTests(TestCase):
         self.assertEqual(BuyerPriceDispatch.objects.count(), 2)
         self.assertEqual(set(BuyerPriceDispatch.objects.values_list('buyer_id', flat=True)), {self.buyer.pk, other.pk})
 
+    def test_definite_refusal_is_retried_without_repeating_confirmed_pages(self):
+        enqueue_after_sync(self.job)
+        def refuse_once(method,*args,**kwargs):
+            if method=='sendPhoto':
+                self.client.call.side_effect=self.fake_call
+                raise TelegramError('refused',method=method,status_code=400)
+            return self.fake_call(method,*args,**kwargs)
+        self.client.call.side_effect=refuse_once
+        self.publish()
+        row=BuyerPriceDispatch.objects.get()
+        self.assertEqual(row.state,'queued')
+        self.assertIsNotNone(row.next_attempt_at)
+        self.assertEqual(row.deliveries.filter(state='pending').count(),2)
+        row.next_attempt_at=timezone.now()-timedelta(seconds=1); row.save(update_fields=['next_attempt_at'])
+        self.complete()
+        self.assertEqual(BuyerPriceDispatch.objects.get().state,'done')
+        self.assertEqual(row.deliveries.filter(message_id__isnull=False).count(),2)
+
+    def test_restart_recovers_only_known_failed_current_dispatch_and_missing_queue(self):
+        from .dispatch import ensure_latest_dispatches
+        ensure_latest_dispatches()
+        row=BuyerPriceDispatch.objects.get()
+        row.state,row.error_category,row.attempts='error','refused',1
+        row.save(update_fields=['state','error_category','attempts'])
+        ensure_latest_dispatches()
+        row.refresh_from_db()
+        self.assertEqual(row.state,'queued')
+        self.assertEqual(BuyerPriceDispatch.objects.count(),1)
+        row.state,row.error_category='uncertain','timeout'
+        row.save(update_fields=['state','error_category'])
+        ensure_latest_dispatches()
+        row.refresh_from_db()
+        self.assertEqual(row.state,'uncertain')
+
+    def test_recovery_does_not_repeat_delivered_or_permanently_failed_prices(self):
+        from .dispatch import ensure_latest_dispatches
+        enqueue_after_sync(self.job)
+        row=BuyerPriceDispatch.objects.get()
+        for state,category,attempts in [('done','',0),('error','forbidden',1),('error','refused',5)]:
+            row.state,row.error_category,row.attempts=state,category,attempts
+            row.save(update_fields=['state','error_category','attempts'])
+            ensure_latest_dispatches()
+            row.refresh_from_db()
+            self.assertEqual(row.state,state)
+
     def test_failed_or_partial_update_never_enqueues_and_notifies_staff(self):
         self.job.summary = {'manual_sheet': {'error': 'sheet_network'}}
         enqueue_after_sync(self.job)
@@ -92,15 +187,16 @@ class AutoDispatchTests(TestCase):
         sync_failed(self.job)
         self.assertEqual(Notification.objects.count(), 1)
 
-    def test_every_page_has_own_caption_and_current_buyer(self):
+    def test_short_bundle_has_compact_caption_and_current_buyer(self):
         enqueue_after_sync(self.job)
         self.complete()
         row = BuyerPriceDispatch.objects.get()
         self.assertEqual(row.state, 'done')
         self.assertEqual(len(self.sent()), 2)
         captions = [call.args[1]['caption'] for call in self.sent()]
-        self.assertIn('Главная', captions[0])
-        self.assertIn('Steam', captions[1])
+        for caption in captions:
+            self.assertNotIn('🖼', caption)
+            self.assertNotIn('📋 В прайсе:', caption)
         for call in self.sent():
             self.assertEqual(call.args[1]['chat_id'], self.chat.pk)
             self.assertIn('Для: Подписки GNS', call.args[1]['caption'])
@@ -108,6 +204,25 @@ class AutoDispatchTests(TestCase):
             self.assertIn('@GameBAT_Store', call.args[1]['caption'])
         self.publish()
         self.assertEqual(len(self.sent()), 2)
+
+    def test_long_bundle_has_title_for_each_page(self):
+        def three_pages(**kwargs):
+            bundle=self.bundle(**kwargs)
+            bundle.public_snapshot['page_titles'].append('Nintendo — Коды пополнения')
+            bundle.save(update_fields=['public_snapshot'])
+            PricePage.objects.create(bundle=bundle,index=3,filename='price_3.png',png=b'\x89PNG\r\n\x1a\n',
+                row_count=1,width=800,height=900)
+            return bundle
+        enqueue_after_sync(self.job)
+        with patch('digital_prices.bundles.generate_bundle',side_effect=three_pages):
+            for _ in range(20):
+                if not publish_one(self.client,owner=self.owner,bot_id=123):break
+        self.assertEqual(BuyerPriceDispatch.objects.get().state,'done')
+        captions=[call.args[1]['caption'] for call in self.sent()]
+        self.assertEqual(len(captions),3)
+        for index,title in enumerate(('Главная','Steam','Nintendo'),1):
+            self.assertIn(f'🖼 {index}/3',captions[index-1])
+            self.assertIn(title,captions[index-1])
 
     def new_update(self):
         self.at += timedelta(seconds=1)
@@ -161,6 +276,7 @@ class AutoDispatchTests(TestCase):
         enqueue_after_sync(self.job)
         self.publish()
         self.publish()
+        self.publish()  # Инструкция после комплекта, затем проверка закрепления.
         self.client.call.side_effect = lambda method, *args, **kwargs: ({'status': 'member'}
             if method == 'getChatMember' else self.fake_call(method, *args, **kwargs))
         self.publish()
@@ -171,6 +287,7 @@ class AutoDispatchTests(TestCase):
 
     def test_pin_timeout_retries_same_message_without_resending_image(self):
         enqueue_after_sync(self.job)
+        self.publish()
         self.publish()
         self.publish()
         def timeout_pin(method, *args, **kwargs):

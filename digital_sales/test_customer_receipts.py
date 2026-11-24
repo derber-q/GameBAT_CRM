@@ -22,7 +22,7 @@ class CustomerReceiptTests(SimpleTestCase):
         self.assertIn('PlayStation Plus Extra 12 мес. × 1', texts[0])
         self.assertIn('Xbox Game Pass × 1', texts[0])
         self.assertIn('Сумма продажи: 987,65 ₽', texts[0])
-        self.assertIn('-12,35 ₽', texts[0])
+        self.assertIn('\n-12,35\u00a0₽', texts[0])
         sale.custom_items.only.assert_called_once_with('product_name_snapshot', 'quantity')
 
     def test_titles_cannot_echo_supplier_details_or_costs(self):

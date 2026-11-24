@@ -42,9 +42,9 @@ def notification_allowed(row):
             from .reconciliation import standalone
             if ':reminder:' in row.event_key:
                 from .models import BalanceObservation
-                from .reconciliation import card
+                from .reconciliation import card,has_topup_button
                 current = BalanceObservation.objects.select_related('message', 'supplier', 'topup_movement').get(pk=row.observation_id)
-                if current.resolved_at or current.topup_movement_id or not card(current).get('reply_markup'):
+                if current.resolved_at or current.topup_movement_id or not has_topup_button(card(current)):
                     return False
             return standalone(row.observation)
         if row.event_key.startswith('balance:'):
@@ -64,12 +64,15 @@ def order_url(order):
 
 
 def enqueue_order(order, *, event='ready', extra=''):
+    from .request_models import CustomerRequest
+    if CustomerRequest.objects.filter(digital_order=order).exists():
+        return
     if order.processing_stopped and not event.startswith(('ignored:', 'cancelled:')):
         return
     numbers = ', '.join('#' + value for value in order.references.values_list('number', flat=True)) or 'без номера'
     lines = '\n'.join(f"• {row['name'][:120]} — {row['cost']} ₽" for row in order.items[:20])
     text = (f'Цифровой заказ №{order.pk}: {order.get_state_display()}\nПоставщик: {numbers}\n{lines}\n'
-            f'Себестоимость: {money(order.cost):.2f} ₽\n{extra}\n{order_url(order)}')[:3900]
+            f'Себестоимость: {order.cost_label}\n{extra}\n{order_url(order)}')[:3900]
     for access in StaffBotAccess.objects.select_related('user', 'bot').filter(allowed=True, revoked_at__isnull=True, telegram_user_id__isnull=False):
         if eligible(access):
             Notification.objects.get_or_create(access=access, event_key=f'order:{order.pk}:{event}',

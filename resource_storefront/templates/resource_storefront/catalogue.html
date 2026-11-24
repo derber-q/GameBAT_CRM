@@ -1,4 +1,4 @@
-{% extends 'resource_storefront/base.html' %}{% load storefront %}
+{% extends 'resource_storefront/base.html' %}{% load storefront pagination_ui %}
 {% block title %}Каталог — ReSOURCE{% endblock %}
 {% block content %}
 <div class="rs-page-head"><p class="rs-eyebrow">ReSOURCE / Каталог</p><h1>{% if request.resolver_match.url_name == 'new' %}Новые поступления{% else %}Каталог товаров{% endif %}</h1><p>{% if not is_retail %}Оптовые цены · {% endif %}Игры, консоли и аксессуары</p></div>
@@ -17,7 +17,8 @@
 <section class="rs-catalog-results" aria-label="Товары">
 <div class="rs-toolbar"><div class="rs-field rs-toolbar-search">{{ filter_form.q.label_tag }}{{ filter_form.q }}</div><div class="rs-field rs-toolbar-sort">{{ filter_form.sort.label_tag }}{{ filter_form.sort }}</div><button class="rs-button" type="submit" form="rs-catalog-form">Найти</button></div>
 <div class="rs-results-head"><p class="rs-result-count" role="status">Найдено товаров: {{ page_obj.paginator.count }}</p><button type="button" class="rs-button rs-filter-open" aria-haspopup="dialog" aria-controls="rs-filter-dialog" aria-expanded="false">Фильтры <span>({{ active_filters|length }})</span></button></div>
+{% page_navigation page_obj label='Страницы каталога' %}
 {% if page_obj.object_list %}<div class="rs-grid">{% for row in page_obj %}{% include 'resource_storefront/_card.html' %}{% endfor %}</div>{% else %}<div class="rs-empty"><h2>{% if filter_form.errors %}Исправьте значения фильтров{% else %}Товары не найдены{% endif %}</h2><p>Измените условия поиска или вернитесь ко всем товарам.</p><a class="rs-reset" href="{{ request.path }}">Сбросить всё</a></div>{% endif %}
-{% if page_obj.paginator.num_pages > 1 %}<nav class="rs-pagination" aria-label="Страницы каталога">{% if previous_url %}<a href="{{ previous_url }}" rel="prev" aria-label="Предыдущая страница">←</a>{% endif %}{% for item in pagination %}{% if item.ellipsis %}<span aria-hidden="true">…</span>{% elif item.number == page_obj.number %}<span class="is-current" aria-current="page">{{ item.number }}</span>{% else %}<a href="{{ item.url }}" aria-label="Страница {{ item.number }}">{{ item.number }}</a>{% endif %}{% endfor %}{% if next_url %}<a href="{{ next_url }}" rel="next" aria-label="Следующая страница">→</a>{% endif %}</nav>{% endif %}
+{% page_navigation page_obj label='Страницы каталога' %}
 </section></div><dialog id="rs-filter-dialog" class="rs-filter-dialog" aria-label="Фильтры каталога"></dialog>
 {% endblock %}

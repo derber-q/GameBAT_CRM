@@ -3,6 +3,7 @@ from . import views
 
 app_name = 'digital_prices'
 urlpatterns = [path('', views.catalog, name='catalog'), path('sync/', views.sync, name='sync'),
+    path('retail/terms/',views.retail_terms,name='retail_terms'),
     path('manual/', views.manual, name='manual'),
     path('manual/<int:pk>/amounts/', views.manual_amounts, name='manual_amounts'),
     path('status/', views.status, name='status'),

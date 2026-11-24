@@ -1,5 +1,6 @@
 {% extends 'base.html' %}{% load static l10n %}
 {% block title %}Цифровые товары · ReSOURCE{% endblock %}
+{% block body_class %}responsive-crm-page digital-prices-page{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/digital-prices.css' %}?v=20261108-3">{% endblock %}
 {% block content %}
 <div class="page-heading"><div><h1>Цифровые товары</h1><p>Фиксированные наценки и клиентские цены GameBAT</p></div><div class="digital-price-actions">
@@ -10,11 +11,13 @@
 <section class="panel">
 <form method="get" class="digital-price-actions" data-buyer-markup-selector>
 {% for key, value in request.GET.items %}{% if key != 'buyer' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
-<label>Чьи наценки отображаются<select name="buyer" aria-label="Покупатель для настройки наценок"><option value="">Общие наценки</option>{% for buyer in buyers %}<option value="{{ buyer.pk }}"{% if selected_buyer.pk == buyer.pk %} selected{% endif %}>{{ buyer.name }}</option>{% endfor %}</select></label>
+<label>Чьи наценки отображаются<select name="buyer" aria-label="Профиль для настройки наценок"><option value="">Общие наценки</option><option value="retail"{% if retail_profile %} selected{% endif %}>Розничные покупатели</option>{% for buyer in buyers %}<option value="{{ buyer.pk }}"{% if selected_buyer.pk == buyer.pk %} selected{% endif %}>{{ buyer.name }}</option>{% endfor %}</select></label>
 <button class="button button-secondary">Показать наценки</button>
+<a class="button button-secondary" href="{% url 'pricing:digital_prices:catalog' %}?buyer=retail">Розничные наценки</a>
 </form>
-<p><strong>Сейчас: {% if selected_buyer %}{{ selected_buyer.name }}{% else %}общие наценки{% endif %}.</strong> {% if selected_buyer %}Меняются только наценки этого покупателя. Себестоимость общая. Пустое поле использует общую наценку. Заполненное значение, включая 0, имеет приоритет.{% else %}Общие наценки действуют, когда индивидуальное поле покупателя пустое. Розничные настройки не меняются.{% endif %}</p>
+<p><strong>Сейчас: {% if selected_buyer %}{{ selected_buyer.name }}{% else %}общие наценки{% endif %}.</strong> {% if retail_profile %}Меняются только розничные наценки. Они используются при выборе розничного покупателя в CRM-боте. Себестоимость общая. Пустое поле наследует общую наценку; 0 задаёт нулевую розничную наценку.{% elif selected_buyer %}Меняются только наценки этого покупателя. Себестоимость общая. Пустое поле использует общую наценку. Заполненное значение, включая 0, имеет приоритет.{% else %}Общие наценки действуют, когда поле выбранного профиля пустое. Индивидуальные и розничные значения сохраняются отдельно.{% endif %}</p>
 </section>
+{% if retail_profile %}<section class="panel"><h2>Розничный прайс</h2><p>Наценки на товары, проценты и коэффициенты задаются в таблицах ниже. Предварительная сумма в боте помечается как автоматическая и требует проверки.</p>{% if perms.digital_prices.edit_markup and perms.digital_prices.view_cost %}<form method="post" action="{% url 'pricing:digital_prices:retail_terms' %}" class="stacked-form">{% csrf_token %}{{ retail_form.as_p }}<button class="button">Сохранить розничную доплату за аккаунт</button></form>{% endif %}</section>{% endif %}
 <section class="panel"><p>Последнее обновление: {{ config.last_success_at|date:'d.m.Y H:i'|default:'ещё не выполнено' }} · Следующее: {{ config.next_at|date:'d.m.Y H:i'|default:'не назначено' }} · Показано: {{ shown_count }} из {{ total_count }}</p>
 <p>📨 После успешного ежедневного или ручного обновления персональные прайсы автоматически отправляются в привязанные чаты цифровых покупателей. При ошибке API или Google Sheets отправка блокируется, предупреждение поступает в CRM-бот.</p>
 {% if price_dispatches %}

@@ -3,11 +3,12 @@
   "use strict";
   const form = document.getElementById("supply-form");
   if (!form) return;
+  const draft = window.GameBAT.documentDrafts?.begin(form);
   const fixedComposition = form.dataset.fixedComposition === 'true';
   const tripEditable = form.dataset.tripEditable === 'true';
   const suppliers = JSON.parse(document.getElementById("supplier-data").textContent);
-  const initialLines = JSON.parse(document.getElementById("initial-supply-lines").textContent);
-  const initialExpenses = JSON.parse(document.getElementById("initial-expense-lines").textContent);
+  const initialLines = draft?.saved ? draft.saved.rows : JSON.parse(document.getElementById("initial-supply-lines").textContent);
+  const initialExpenses = draft?.saved ? draft.saved.expenses : JSON.parse(document.getElementById("initial-expense-lines").textContent);
   const lines = document.getElementById("supply-lines");
   const expenses = document.getElementById("expense-lines");
   const warehouse = document.getElementById("id_warehouse");
@@ -76,6 +77,7 @@
 
   function addProductLine(value = {}) {
     const row = document.createElement("tr");
+    row.documentDraftValue = value;
     const productCell = document.createElement("td");
     const tripRow = document.createElement('input');
     tripRow.type = 'hidden'; tripRow.name = 'trip_row'; tripRow.value = value.trip_row || '';
@@ -403,6 +405,7 @@
     row.append(productCell, supplierCell, quantityCell, costCell, removeButton(row));
     lines.append(row);
     const selectProduct = (result, metadata = {}) => {
+      row.documentDraftValue = result || {};
       showGameCodes(result);
       if (tripEditable) tripRow.value = '';
       if (result) {
@@ -449,6 +452,7 @@
         weight_grams: value.weight_grams,
         can_set_weight: value.can_set_weight !== false,
       };
+      row.documentDraftValue = initialProduct;
       const requestCodes = () => requestProductCodes(initialProduct);
       requestProductWeight(initialProduct, requestCodes);
       if (Number(initialProduct.weight_grams) > 0) requestCodes();
@@ -543,11 +547,19 @@
       form.requestSubmit();
     });
   }
-  (initialLines.length ? initialLines : [{}]).forEach(addProductLine);
+  (draft?.saved ? initialLines : initialLines.length ? initialLines : [{}]).forEach(addProductLine);
   if (form.dataset.tripArrival === 'true') {
     form.querySelectorAll('.add-supply-line, #add-expense').forEach(node => { node.hidden = true; });
   }
-  (initialExpenses.length ? initialExpenses : fixedComposition ? [] : [{}]).forEach(addExpenseLine);
+  (draft?.saved ? initialExpenses : initialExpenses.length ? initialExpenses : fixedComposition ? [] : [{}]).forEach(addExpenseLine);
+  if (draft?.saved) {
+    [...lines.querySelectorAll('tr')].forEach((row, index) => {
+      window.GameBAT.documentDrafts.restore(row, initialLines[index]?.draft_controls);
+    });
+    [...expenses.querySelectorAll('tr')].forEach((row, index) => {
+      window.GameBAT.documentDrafts.restore(row, initialExpenses[index]?.draft_controls);
+    });
+  }
   if (fixedComposition) {
     form.querySelectorAll('.add-supply-line, #add-expense, .remove-row').forEach(node => { node.hidden = true; });
     lines.querySelectorAll('input:not([type="hidden"])').forEach(node => { node.readOnly = true; });
@@ -557,4 +569,19 @@
   }
   if (warehouse) warehouse.addEventListener("change", refreshSupplyInventory);
   refreshSupplyInventory();
+  draft?.activate(() => ({
+    rows: [...lines.querySelectorAll('tr')].map(row => {
+      const field = name => row.querySelector(`[name="${name}"]`)?.value || '';
+      return {...row.documentDraftValue, product_type: field('product_type') || row.dataset.supplyProductType,
+        product_id: field('product_id') || row.dataset.supplyProductId,
+        label: field('product_search'), supplier_id: field('supplier_id'), quantity: field('quantity'),
+        purchase_unit_cost: field('purchase_unit_cost'), trip_row: field('trip_row'),
+        draft_controls: window.GameBAT.documentDrafts.snapshot(row)};
+    }),
+    expenses: [...expenses.querySelectorAll('tr')].map(row => ({
+      name: row.querySelector('[name="expense_name"]').value,
+      amount: row.querySelector('[name="expense_amount"]').value,
+      draft_controls: window.GameBAT.documentDrafts.snapshot(row),
+    })),
+  }));
 })();

@@ -21,8 +21,9 @@ def generate_bundle(*, actor, buyer=None):
         require(actor, 'download_prices')
         public_snapshot = serialize(catalog)
         public_snapshot['page_titles'] = [slide_title(page.section, page.family) for page in pages]
+        from .profiles import is_retail_profile
         bundle = PriceBundle.objects.create(actor=actor, revision=catalog.revision, source_at=catalog.source_at,
-            buyer=buyer, buyer_name_snapshot=buyer.name if buyer else '', public_snapshot=public_snapshot)
+            buyer=None if is_retail_profile(buyer) else buyer, buyer_name_snapshot=buyer.name if buyer else '', public_snapshot=public_snapshot)
         for index, page in enumerate(pages, 1):
             PricePage.objects.create(bundle=bundle, index=index, filename=page.filename, png=page.png,
                 row_count=page.row_count, width=page.width, height=page.height)

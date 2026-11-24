@@ -6,7 +6,7 @@ from decimal import Decimal
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
-from cash.services import deposit_cash, deposit_safe
+from cash.services import deposit_cash, deposit_safe, collect_cash, collect_safe
 from cash.models import CashTransaction
 from core.db_retry import retry_database_lock
 from warehouse.models import Warehouse
@@ -48,8 +48,8 @@ def _entry(*, creditor, delta, actor, **values):
 @retry_database_lock
 @transaction.atomic
 def fund_prepayment(*, actor, creditor_id, warehouse_id, amount, operation_key,
-                    transfer=False, money_source_type="bank", comment=""):
-    """Пополняет счёт один раз; перенос долга не создаёт повторного движения денег."""
+                    transfer=False, decrease=False, money_source_type="bank", comment=""):
+    """Меняет предоплату один раз; направление, источник и причина входят в журнал."""
     creditor = _account(actor, creditor_id)
     amount = _debt(amount)
     if amount <= 0:
@@ -62,9 +62,14 @@ def fund_prepayment(*, actor, creditor_id, warehouse_id, amount, operation_key,
         warehouse = Warehouse.objects.get(pk=warehouse_id)
     except Warehouse.DoesNotExist as exc:
         raise ValidationError("Выберите существующий склад.") from exc
-    kind = PrepaymentTransaction.Kind.TRANSFER if transfer else PrepaymentTransaction.Kind.DEPOSIT
+    if transfer and decrease:
+        raise ValidationError("Перенос долга не может уменьшать предоплату.")
+    kind = (PrepaymentTransaction.Kind.TRANSFER if transfer else
+            PrepaymentTransaction.Kind.DECREASE if decrease else PrepaymentTransaction.Kind.DEPOSIT)
     source = "offset" if transfer else money_source_type
     comment = str(comment or "").strip()
+    if decrease and not comment:
+        raise ValidationError("Для уменьшения предоплаты укажите комментарий.")
     existing = PrepaymentTransaction.objects.filter(operation_key=key).first()
     if existing:
         if (existing.creditor_id, existing.warehouse_id, existing.kind, existing.amount,
@@ -73,6 +78,8 @@ def fund_prepayment(*, actor, creditor_id, warehouse_id, amount, operation_key,
         return existing
     if CashTransaction.objects.filter(operation_key=key).exists():
         raise ValidationError("Ключ уже использован в денежном журнале. Обновите страницу.")
+    if decrease and amount > creditor.prepayment_balance:
+        raise ValidationError(f"Нельзя уменьшить предоплату больше остатка: {creditor.prepayment_balance:.2f} ₽.")
     cash_entry = debt_entry = None
     if transfer:
         if creditor.current_debt >= 0 or amount > -creditor.current_debt:
@@ -83,15 +90,17 @@ def fund_prepayment(*, actor, creditor_id, warehouse_id, amount, operation_key,
         debt_entry.save(update_fields=("kind",))
         creditor.refresh_from_db()
     elif source in ("cash", "safe"):
-        service = deposit_cash if source == "cash" else deposit_safe
+        service = (collect_cash if source == "cash" else collect_safe) if decrease else (
+            deposit_cash if source == "cash" else deposit_safe)
+        action = "Уменьшение предоплаты" if decrease else "Предоплата"
         cash_entry = service(actor=actor, warehouse_id=warehouse.pk, amount=amount, operation_key=key,
-            comment=f"Предоплата партнёра «{creditor.display_name}». {comment}".strip())
+            comment=f"{action} партнёра «{creditor.display_name}». {comment}".strip())
         # Один кассовый ключ нельзя использовать для двух независимых операций.
         if cash_entry.amount != amount or cash_entry.cash_register.warehouse_id != warehouse.pk:
-            raise ValidationError("Денежная операция не соответствует пополнению.")
-    elif source != "bank":
-        raise ValidationError("Выберите кассу, сейф или банковский перевод.")
-    return _entry(creditor=creditor, delta=amount, actor=actor, kind=kind, warehouse=warehouse,
+            raise ValidationError("Денежная операция не соответствует изменению предоплаты.")
+    elif source != "bank" and not (decrease and source == "offset"):
+        raise ValidationError("Выберите кассу, сейф, банковский перевод или корректировку без движения денег.")
+    return _entry(creditor=creditor, delta=-amount if decrease else amount, actor=actor, kind=kind, warehouse=warehouse,
         money_source_type=source, cash_transaction=cash_entry, debt_transaction=debt_entry,
         operation_key=key, comment=comment)
 

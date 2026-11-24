@@ -23,12 +23,13 @@ def public_title(value):
     return value[:255]
 
 
-def receipt_parts(*, sale, balance, at):
+def receipt_parts(*, sale, balance, at, customer_number=None):
     """Не читаем артикулы поставщика, распределённые цены строк и снимки себестоимости."""
     from .chat_balances import balance_text
-    header = f'✅ Продажа SALE-{sale.pk:06d} завершена\nСостав заказа:'
+    header = (f'✅ Заказ №{customer_number} выполнен' if customer_number else f'✅ Продажа SALE-{sale.pk:06d} завершена')+'\nСостав заказа:'
     total = f'{sale.total_amount:,.2f}'.replace(',', ' ').replace('.', ',')
-    footer = f'Сумма продажи: {total} ₽\n{balance_text(balance, at)}'
+    footer = f'Сумма продажи: {total} ₽'
+    if balance is not None: footer+='\n'+balance_text(balance, at)
     groups, lines, size = [], [], 0
     for number, item in enumerate(sale.custom_items.only('product_name_snapshot', 'quantity').order_by('pk'), 1):
         line = f'{number}. {public_title(item.product_name_snapshot)} × {item.quantity}'
@@ -55,6 +56,9 @@ def enqueue_sale_receipt(buyer, *, sale):
     if not sale.is_completed or not DigitalOrder.objects.filter(
             sale=sale, buyer=buyer, is_retail=False, state=DigitalOrder.State.COMPLETED).exists():
         raise ValidationError('Завершённая цифровая продажа не принадлежит этому покупателю.')
+    from .request_service import completed_source
+    source = DigitalOrder.objects.get(sale=sale)
+    customer_request=completed_source(source,sale)
     chat = BuyerBalanceChat.objects.filter(buyer=buyer).first()
     if chat is None:
         return
@@ -64,7 +68,8 @@ def enqueue_sale_receipt(buyer, *, sale):
         return existing
     at = timezone.now()
     first = None
-    for number, text in enumerate(receipt_parts(sale=sale, balance=buyer.balance, at=at), 1):
+    for number, text in enumerate(receipt_parts(sale=sale, balance=buyer.balance, at=at,
+            customer_number=customer_request.number if customer_request else None), 1):
         key = base_key
         if number > 1:
             key += f':part:{number}'

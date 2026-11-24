@@ -125,10 +125,11 @@ class CreditorTransaction(models.Model):
 
 
 class PrepaymentTransaction(models.Model):
-    """Отдельный журнал предоплаты: пополнение, внутренний перенос, оплата и её сторно."""
+    """Журнал предоплаты: увеличение, уменьшение, перенос, оплата и её сторно."""
 
     class Kind(models.TextChoices):
         DEPOSIT = "deposit", "Внесение предоплаты"
+        DECREASE = "decrease", "Уменьшение предоплаты"
         TRANSFER = "transfer", "Перенос из отрицательного долга"
         PAYMENT = "payment", "Оплата продажи предоплатой"
         REVERSAL = "reversal", "Возврат предоплаты при отмене"
@@ -164,9 +165,11 @@ class PrepaymentTransaction(models.Model):
                                    name="prepay_tx_positive_balances"),
             models.CheckConstraint(condition=models.Q(delta=Round(models.F("new_balance") - models.F("old_balance"), 2)),
                                    name="prepay_tx_delta_matches"),
-            models.CheckConstraint(condition=(models.Q(kind="payment", delta=-models.F("amount")) |
+            models.CheckConstraint(condition=(models.Q(kind__in=("payment", "decrease"), delta=-models.F("amount")) |
                 models.Q(kind__in=("deposit", "transfer", "reversal"), delta=models.F("amount"))),
                                    name="prepay_tx_direction"),
+            models.CheckConstraint(condition=~models.Q(kind="decrease") | ~models.Q(comment=""),
+                                   name="prepay_decrease_comment_required"),
             models.CheckConstraint(condition=(models.Q(money_source_type__in=("cash", "safe"), cash_transaction__isnull=False) |
                 models.Q(money_source_type__in=("bank", "offset"), cash_transaction__isnull=True)),
                                    name="prepay_tx_source_consistent"),

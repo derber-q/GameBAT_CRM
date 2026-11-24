@@ -86,8 +86,13 @@ def parse_page(payload, number):
             if not region:
                 region = code_region
         limits = {key: row.get(key, default) for key, default in (('min_quantity', 1), ('max_quantity', 20), ('quantity_step', 1))}
-        if (any(type(v) is not int or not 1 <= v <= 10000 for v in limits.values())
-                or limits['min_quantity'] > limits['max_quantity']):
+        # У закончившегося товара API указывает доступный максимум 0.
+        # Сохраняем его как есть: это отсутствие запаса, а не ошибка каталога.
+        # Для доступного/неизвестного товара и остальных лимитов ноль недопустим.
+        sold_out = row['available'] is False and type(limits['max_quantity']) is int and limits['max_quantity'] == 0
+        if (any(type(value) is not int or not 1 <= value <= 10000
+                for key, value in limits.items() if not (sold_out and key == 'max_quantity'))
+                or not sold_out and limits['min_quantity'] > limits['max_quantity']):
             raise APIError('invalid_limits')
         if not isinstance(row.get('fulfillment', ''), str) or len(row.get('fulfillment', '')) > 12:
             raise APIError('invalid_fulfillment')

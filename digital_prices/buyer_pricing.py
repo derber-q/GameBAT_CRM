@@ -8,13 +8,15 @@ from django.db import transaction
 
 from core.db_retry import retry_database_lock
 from digital_sales.models import Buyer
-from .models import BuyerMarkup, CatalogState, Product, ManualPriceEntry, AuditEvent
+from .models import BuyerMarkup, RetailMarkup, RetailPricingSettings, CatalogState, Product, ManualPriceEntry, AuditEvent
+from .profiles import RETAIL_PROFILE,is_retail_profile
 from .services import require
 
 FIELDS = ('markup', 'markup_percent', 'markup_coefficient')
 
 
 def selected_buyer(raw):
+    if raw=='retail': return RETAIL_PROFILE
     if raw in ('', None):
         return None
     if not isinstance(raw, str) or not raw.isascii() or not raw.isdecimal() or len(raw) > 18:
@@ -29,7 +31,7 @@ def profile_rows(products, manual, buyer):
     """Две выборки каталога и одна наценок, без запросов на каждую товарную строку."""
     overrides = {} if buyer is None else {
         ('product', row.product_id) if row.product_id else ('manual', row.manual_entry_id): row
-        for row in BuyerMarkup.objects.filter(buyer=buyer)
+        for row in (RetailMarkup.objects.all() if is_retail_profile(buyer) else BuyerMarkup.objects.filter(buyer=buyer))
     }
     result = []
     for kind, rows in (('product', products), ('manual', manual)):
@@ -61,18 +63,21 @@ def edit_buyer_markup(*, actor, buyer_id, product_id=None, entry_id=None, revisi
     fields = FIELDS if entry_id is not None else ('markup',)
     if (product_id is None) == (entry_id is None) or not values or set(values) - set(fields):
         raise ValidationError('Для покупателя здесь можно менять только наценки.')
-    buyer = Buyer.objects.get(pk=buyer_id)
+    retail=buyer_id=='retail'
+    buyer = RETAIL_PROFILE if retail else Buyer.objects.get(pk=buyer_id)
     state = CatalogState.objects.select_for_update().get(pk=1)
     source = (ManualPriceEntry if entry_id is not None else Product).objects.select_for_update().get(
         pk=entry_id if entry_id is not None else product_id)
     if entry_id is not None and source.source_archived:
         raise ValidationError('Диапазон больше не используется поставщиком. Обновите страницу.', code='conflict')
     target = {'manual_entry': source} if entry_id is not None else {'product': source}
-    row = BuyerMarkup.objects.select_for_update().filter(buyer=buyer, **target).first()
+    model=RetailMarkup if retail else BuyerMarkup
+    scope={} if retail else {'buyer':buyer}
+    row = model.objects.select_for_update().filter(**scope, **target).first()
     if str(revision) != f'{source.revision}:{row.revision if row else 0}':
         raise ValidationError('Наценка или исходная цена уже изменились. Обновите страницу перед сохранением.', code='conflict')
     if row is None:
-        row = BuyerMarkup(buyer=buyer, edited_by=actor, **target)
+        row = model(edited_by=actor, **scope, **target)
     else:
         row.revision += 1
     for field, raw in values.items():
@@ -87,5 +92,24 @@ def edit_buyer_markup(*, actor, buyer_id, product_id=None, entry_id=None, revisi
     state.revision += 1
     state.save(update_fields=['revision'])
     AuditEvent.objects.create(actor=actor, product=source if entry_id is None else None,
-        kind='buyer_markup', detail={'buyer': buyer.pk, 'entry': entry_id, 'fields': sorted(values), 'revision': row.revision})
+        kind='retail_markup' if retail else 'buyer_markup', detail={'buyer': buyer.pk, 'entry': entry_id, 'fields': sorted(values), 'revision': row.revision})
     return profile_rows([source] if entry_id is None else [], [source] if entry_id is not None else [], buyer)[0]
+
+
+@retry_database_lock
+@transaction.atomic
+def edit_retail_terms(*,actor,revision,new_account_fee):
+    actor=require(actor,'edit_markup')
+    require(actor,'view_cost')
+    state=CatalogState.objects.select_for_update().get(pk=1)
+    row=RetailPricingSettings.objects.select_for_update().filter(pk=1).first()
+    if str(row.revision if row else 0)!=str(revision):
+        raise ValidationError('Розничные условия изменились. Обновите страницу.',code='conflict')
+    if row is None: row=RetailPricingSettings(pk=1)
+    else: row.revision+=1
+    row.new_account_fee=forms.DecimalField(max_digits=20,decimal_places=2,min_value=Decimal(0),required=False).clean(new_account_fee)
+    row.edited_by=actor
+    row.full_clean(); row.save()
+    state.revision+=1; state.save(update_fields=['revision'])
+    AuditEvent.objects.create(actor=actor,kind='retail_account_fee',detail={'fee':str(row.new_account_fee),'revision':row.revision})
+    return row

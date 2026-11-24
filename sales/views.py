@@ -15,6 +15,7 @@ from django.utils.http import content_disposition_header
 
 from consignment.models import CDConsignmentStock, TechConsignmentStock
 from core.decorators import permission_required_all, permission_required_any
+from core.document_drafts import complete_document_draft
 from price.excel import import_wholesale_price_to_sale
 from .forms import SaleCreateForm, WholesalePriceImportForm
 from .models import Sale
@@ -255,6 +256,7 @@ def sale_create(request):
             report_id = None
         existing = Sale.objects.filter(consignment_report_id=report_id, created_by=request.user).first() if report_id else None
         if existing:
+            complete_document_draft(request, 'sale', report_id)
             return _sale_destination(request, existing)
         messages.error(request, 'Черновик отчёта отсутствует. Загрузите отчёт площадки заново.')
         return redirect('consignment:list')
@@ -298,6 +300,7 @@ def sale_create(request):
         except OperationalError:
             form.add_error(None, 'База занята другим изменением. Проверьте продажи и повторите сохранение этой формы.')
         else:
+            complete_document_draft(request, 'sale', sale.creation_key)
             request.session.pop(WHOLESALE_DRAFT_SESSION_KEY, None)
             if report: request.session.pop(DRAFT_KEY, None)
             messages.success(request, f"Продажа {sale.visible_id} создана.")
@@ -309,6 +312,7 @@ def sale_create(request):
         "can_import_wholesale": request.user.is_superuser or request.user.has_perm("sales.import_wholesale_price"),
         "initial_items": _posted_initial_items(request.POST) if request.method == "POST" else draft["lines"] if draft else [],
         "imported_wholesale": bool(draft),
+        "document_draft_source": ('excel:' + str(draft.get('draft_id', 'legacy'))) if draft else 'manual',
         "consignment_report": report,
         "consignment_options": _consignment_options(),
     })
@@ -338,7 +342,7 @@ def sale_wholesale_import(request):
             form.add_error(None, exc)
         else:
             request.session[WHOLESALE_DRAFT_SESSION_KEY] = {
-                **pending, **customer,
+                **pending, **customer, 'draft_id': str(uuid.uuid4()),
             }
             request.session.pop('wholesale_customer_pending', None)
             messages.success(request, "Оптовый прайс проверен. Проверьте обычную форму продажи.")
@@ -350,7 +354,7 @@ def sale_wholesale_import(request):
 def sale_detail(request, pk):
     sale = get_object_or_404(
         with_market_controls(Sale.objects.select_related(
-            "warehouse", "created_by", "paid_by", "consignment_platform"
+            "warehouse", "created_by", "paid_by", "consignment_platform", "partner"
         ).prefetch_related("cd_items__cd", "tech_items__tech", "custom_items", "consignment_items")),
         pk=pk,
     )

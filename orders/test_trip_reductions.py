@@ -303,7 +303,8 @@ class TripReductionTests(TestCase):
         response = self.client.get(reverse("orders:trip_export", args=[trip.pk, self.c.pk]))
         self.assertEqual(response.status_code, 200)
         sheet = load_workbook(BytesIO(response.content), data_only=True).active
-        self.assertEqual(sheet.max_row, 1)
+        self.assertEqual(sheet.max_row, 4)
+        self.assertEqual([sheet.cell(row, 4).value for row in (2, 3, 4)], [0, 0, 0])
         self.assertFalse(any(row[0] == self.cd.name for row in sheet.values))
         response = self.client.get(reverse("orders:export", args=[order.pk]))
         self.assertEqual(response.status_code, 200)

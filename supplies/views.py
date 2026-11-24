@@ -2,6 +2,7 @@
 
 Проведение меняет остаток/оценку через сервис; предварительная проверка цен товар не приходует."""
 import logging
+import uuid
 
 from django.contrib import messages
 from django.contrib.auth.decorators import permission_required
@@ -18,6 +19,7 @@ from catalog.product_identifiers import add_product_barcode, set_product_weight
 from catalog.game_codes import requires_game_codes, set_game_codes
 from catalog.product_search import search_product_querysets
 from core.decorators import permission_required_any
+from core.document_drafts import complete_document_draft
 from integrations.avito_check import manual_search_url
 from partners.models import Supplier
 from pricing.warnings import price_warning, MARKUP_FOR_PRICE, wholesale_margin
@@ -208,10 +210,12 @@ def supply_create(request):
                 "База данных была временно занята. Данные формы сохранены — повторите создание прихода.",
             )
         else:
+            complete_document_draft(request, 'supply', request.POST.get('document_draft_id'))
             messages.success(request, f"Расчёт поставки №{supply.pk} готов. Проверьте цены перед постановкой на баланс.")
             return redirect("supplies:price_review", pk=supply.pk)
     return render(request, "supplies/create.html", {
         "suppliers": suppliers, "warehouses": Warehouse.objects.all(),
+        "document_draft_id": request.POST.get('document_draft_id') or str(uuid.uuid4()),
         "selected_warehouse": (
             request.POST.get("warehouse_id", "") if request.method == "POST"
             else str(single_warehouse_id() or "")

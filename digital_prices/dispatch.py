@@ -70,6 +70,37 @@ def _lease(owner):
         raise TelegramError('lease_lost')
 
 
+@transaction.atomic
+def ensure_latest_dispatches():
+    """Восстанавливает очередь актуального обновления после пропуска/перезагрузки.
+
+    Подтверждённые страницы и неизвестный результат отправки не повторяются.
+    Старый однозначный отказ Telegram допускает ограниченный повтор.
+    """
+    config=Integration.objects.filter(pk=1,enabled=True).first()
+    state=CatalogState.objects.filter(pk=1).first()
+    if (not config or config.error_category or not state or not state.source_at
+            or SyncJob.objects.filter(active=True).exists()):
+        return
+    job=SyncJob.objects.filter(state='done',active=False,finished_at=state.source_at).first()
+    if not job or job.summary.get('manual_sheet',{}).get('error'):
+        return
+    enqueue_after_sync(job)
+    for row in BuyerPriceDispatch.objects.select_for_update().filter(sync_job=job,state='error',error_category='refused',attempts__lt=5):
+        pages=list(row.deliveries.all())
+        if row.guide_state in ('sending','uncertain') or any(page.state in ('sending','uncertain') for page in pages):
+            continue
+        for page in pages:
+            if page.state=='error' and page.error_category=='refused':
+                page.state,page.error_category='pending',''
+                page.save(update_fields=['state','error_category'])
+        row.state='pinning' if pages and all(page.state in DELIVERED_STATES for page in pages) else 'queued'
+        row.error_category=''
+        row.next_attempt_at=row.finished_at=None
+        row.save(update_fields=['state','error_category','next_attempt_at','finished_at'])
+        AuditEvent.objects.create(kind='buyer_price_dispatch_recovered',detail={'dispatch':row.pk,'reason':'definite_refusal'})
+
+
 def _current(row):
     """Не отправляем устаревший снимок или прайс при незавершённом обновлении."""
     config = Integration.objects.get(pk=1)
@@ -117,10 +148,12 @@ def recover_dispatches():
         for page in sending:
             page.state, page.error_category = 'uncertain', 'interrupted'
             page.save(update_fields=['state', 'error_category'])
-        row.state = 'uncertain' if sending else 'queued'
-        row.error_category = 'interrupted' if sending else ''
-        row.save(update_fields=['state', 'error_category'])
-        if sending:
+        guide_unknown=row.guide_state in ('sending','uncertain')
+        if guide_unknown: row.guide_state='uncertain'
+        row.state = 'uncertain' if sending or guide_unknown else 'queued'
+        row.error_category = 'interrupted' if sending or guide_unknown else ''
+        row.save(update_fields=['state', 'error_category','guide_state'])
+        if sending or guide_unknown:
             staff_alert(f'delivery:{row.pk}', '⚠️ Отправка цифрового прайса прервалась. '
                         'Проверьте чат покупателя: автоматического повтора неизвестной отправки не будет.')
 
@@ -237,11 +270,15 @@ def publish_one(client, *, owner, bot_id, renew=None):
             with transaction.atomic():
                 _lease(owner)
                 _current(row)
+                from .presentation import page_caption
+                # Баланс читается перед отправкой, а не из старого снимка цен.
+                page.caption = page_caption(row.bundle, page.page, row.deliveries.count(),
+                                            buyer_balance=row.buyer.balance)
                 page.state = 'sending'
-                page.save(update_fields=['state'])
+                page.save(update_fields=['state', 'caption'])
             sending = True
             method, field = ('sendDocument', 'document') if requires_document(page.page) else ('sendPhoto', 'photo')
-            result = client.call(method, {'chat_id': chat.pk, 'caption': page.caption},
+            result = client.call(method, {'chat_id': chat.pk, 'caption': page.caption, 'parse_mode': 'HTML'},
                                  files={field: (page.page.filename, content, 'image/png')})
             if not isinstance(result, dict) or type(result.get('message_id')) is not int or result['message_id'] <= 0:
                 raise TelegramError('invalid_response', uncertain=True)
@@ -251,6 +288,17 @@ def publish_one(client, *, owner, bot_id, renew=None):
         if page:
             remaining = row.deliveries.exclude(state__in=DELIVERED_STATES).exists()
             row.state = 'queued' if remaining else 'pinning'
+        elif row.guide_state not in ('done','skipped'):
+            from .instructions import send_instruction
+            if not row.deliveries.exists() or row.deliveries.exclude(state__in=DELIVERED_STATES).exists():
+                raise TelegramError('incomplete_bundle')
+            def check_guide():
+                _lease(owner)
+                _current(row)
+                _public_only(row.bundle)
+            if renew: renew()
+            send_instruction(row,client,row.chat_id,check=check_guide)
+            row.state='pinning'
         else:
             pinning = True
             if renew:
@@ -265,9 +313,9 @@ def publish_one(client, *, owner, bot_id, renew=None):
         raise
     except Exception as exc:
         category = getattr(exc, 'category', None) or getattr(exc, 'code', None) or 'generation'
-        uncertain = sending and (not isinstance(exc, TelegramError) or exc.uncertain or
-                                  category in ('timeout', 'network', 'invalid_response'))
-        retry = not uncertain and category in ('timeout', 'network', 'rate_limited') and row.attempts < 5
+        uncertain = row.guide_state in ('sending','uncertain') or (sending and (
+            not isinstance(exc, TelegramError) or exc.uncertain or category in ('timeout', 'network', 'invalid_response')))
+        retry = not uncertain and category in ('timeout', 'network', 'rate_limited', 'refused') and row.attempts < 5
         if page and page.state == 'sending':
             page.state, page.error_category = ('uncertain' if uncertain else 'pending' if retry else 'error'), category
             page.save(update_fields=['state', 'error_category'])
@@ -276,6 +324,9 @@ def publish_one(client, *, owner, bot_id, renew=None):
         row.next_attempt_at = timezone.now() + timedelta(seconds=min(300, 15 * row.attempts)) if retry else None
         row.finished_at = None if retry else timezone.now()
         row.save(update_fields=['state', 'error_category', 'next_attempt_at', 'finished_at'])
+        AuditEvent.objects.create(kind='buyer_price_dispatch_failed',detail={'dispatch':row.pk,
+            'category':category,'method':getattr(exc,'method',''),'http_status':getattr(exc,'status_code',None),
+            'uncertain':uncertain,'retry':retry})
         if not retry and category != 'catalog_changed':
             from .public import safe_text
             staff_alert(f'delivery:{row.pk}', ('⚠️ Не удалось обновить закреп цифрового прайса покупателя «' if pinning else

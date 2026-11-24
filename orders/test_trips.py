@@ -256,9 +256,9 @@ class TripTests(TestCase):
         sheet = load_workbook(BytesIO(response.content)).active
         self.assertEqual(tuple(cell.value for cell in sheet[1]), ("Наименование", "CUSA / PPSA", "Артикул", "Цена, AED", "Количество"))
         self.assertTrue(sheet.column_dimensions["C"].hidden)
-        self.assertEqual(sheet.max_row, 1)
+        self.assertEqual(sheet.max_row, 4)
         self.assertEqual(sheet.auto_filter.ref, "A1:E1")
-        self.assertFalse(sheet.merged_cells.ranges)
+        self.assertEqual([sheet.cell(row, 4).value for row in (2, 3, 4)], [0, 0, 0])
         self.assertEqual(trip.lines.get(pk=source.pk).quantity, 0)
         self.assertContains(self.client.get(reverse('orders:trip_detail', args=(trip.pk,))),
                             f'data-trip-line="{source.pk}"')
@@ -279,7 +279,9 @@ class TripTests(TestCase):
                 with self.subTest(supplier=supplier.letter, show_prices=show_prices):
                     book = load_workbook(BytesIO(supplier_order_xlsx(trip, supplier, lines, show_prices=show_prices)))
                     sheet = book.active
-                    data = [row for row in sheet.values if isinstance(row[-1], int)]
+                    last_item_row = sheet.max_row - (3 if show_prices else 2)
+                    data = [row for row in sheet.iter_rows(max_row=last_item_row, values_only=True)
+                            if isinstance(row[-1], int)]
                     expected = [line for line in lines if line.quantity > 0]
                     self.assertCountEqual([(row[0], row[-1]) for row in data],
                         [(line.product_name_snapshot, line.quantity) for line in expected])

@@ -17,13 +17,14 @@ from core.decorators import permission_required_all
 from .models import (Buyer, Supplier, DigitalBot, DigitalOrder, SupplierMessage,
                      BalanceMovement, BalanceObservation, AuditEvent, Notification)
 from . import forms, services
-from .ingestion import expected_balance, resolve_order, link_orders, store_manual_goods, correct_checklist, attach_message, confirm_fulfillment
+from .ingestion import resolve_order, link_orders, store_manual_goods, correct_checklist, attach_message, confirm_fulfillment
 from .crypto import decrypt
 
 
 def _page(request, rows, key, size):
     """Независимая пагинация журналов сохраняет поисковые фильтры страницы."""
     page = Paginator(rows, size).get_page(request.GET.get(key))
+    page.page_parameter = key
     def url(number):
         values = request.GET.copy()
         values[key] = number
@@ -58,9 +59,9 @@ def dashboard(request):
     suppliers = []
     reconciliation = request.user.has_perm('digital_sales.view_digital_reconciliation')
     if reconciliation:
+        from .balance_status import supplier_balance_status
         for supplier in Supplier.objects.all():
-            latest = supplier.observations.select_related('message').order_by('-message__occurred_at', '-pk').first()
-            suppliers.append({'supplier': supplier, 'expected': expected_balance(supplier), 'latest': latest})
+            suppliers.append(supplier_balance_status(supplier))
     return render(request, 'digital_sales/dashboard.html', {'orders': _page(request, orders, 'page', 40),
         'states': DigitalOrder.State.choices, 'buyers': Buyer.objects.select_related('balance_chat'), 'suppliers': suppliers,
         'movements': _page(request, BalanceMovement.objects.select_related('buyer', 'supplier', 'sale', 'actor').filter(
@@ -144,11 +145,14 @@ def order_detail(request, pk):
         except ValidationError as exc:
             form.add_error(None, exc)
             order.refresh_from_db()
-    return render(request, 'digital_sales/order.html', {'order': order, 'form': form,
+    from .api_views import order_context
+    from .api_import import available
+    source_rows=SupplierMessage.objects.filter(Q(order=order)|Q(order_links__order=order)).distinct() if available() else order.messages.all()
+    return render(request, 'digital_sales/order.html', {**order_context(order),'order': order, 'form': form,
         'balance_after_completion': (order.buyer.balance - order.price
             if order.price is not None and order.buyer_id
             and (not order.sale_id or not order.sale.is_completed and not order.sale.is_cancelled) else None),
-        'sources': order.messages.defer('encrypted_payload').order_by('pk'),
+        'sources': source_rows.defer('encrypted_payload').order_by('pk'),
         'audit': _page(request, order.audit.select_related('actor').order_by('-pk'), 'audit_page', 100),
         'movements': order.sale.digital_movements.all() if order.sale_id else [],
         'asset_key': uuid.uuid4(), 'review_items': '\n'.join(f"{row['name']} | {row['cost']} | {row.get('number', '')}" for row in order.items),

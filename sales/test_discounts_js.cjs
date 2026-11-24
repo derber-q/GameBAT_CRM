@@ -45,11 +45,11 @@ assert.equal(money(restored.total), '1260,17₽');
 const large = environment('sale', [standard('999999999999999999.00', '-0.01')]);
 assert.equal(money(large.total), '1999999999999999998,02₽');
 
-// Комиссия округляется в копейках по той же формуле ROUND_HALF_UP, что на сервере.
+// Комиссия округляется вниз до целого рубля, как в выплатах Avito.
 env.form.dataset.fixedSaleType = 'avito';
 adjust(row, '+', '1.00');
-assert.equal(money(env.commission), '5,01₽');
-assert.equal(money(env.netTotal), '996,99₽');
+assert.equal(money(env.commission), '5,00₽');
+assert.equal(money(env.netTotal), '997,00₽');
 const zero = adjust(row, '-', '500');
 assert.equal(money(env.commission), '1,00₽');
 zero.amount.value = '499.00'; zero.amount.dispatchEvent({ type: 'input' });

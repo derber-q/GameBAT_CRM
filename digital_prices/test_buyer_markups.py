@@ -87,7 +87,9 @@ class BuyerMarkupTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['price'], '180 ₽')
         self.assertFalse(response.json()['inherited_markup'])
-        self.assertEqual(self.client.get(url, {'buyer': 'retail'}).status_code, 400)
+        retail = self.client.get(url, {'buyer': 'retail'})
+        self.assertEqual(retail.status_code, 200)
+        self.assertContains(retail, 'name="buyer" value="retail"')
         self.assertEqual(self.client.get(url, {'buyer': '999999'}).status_code, 400)
 
     def test_unauthorized_actor_cannot_write_individual_markup(self):

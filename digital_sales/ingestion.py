@@ -5,14 +5,14 @@ from datetime import datetime, timezone as dt_timezone
 from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from core.db_retry import retry_database_lock
 from .crypto import encrypt
 from .models import (DigitalBot, DigitalOrder, Supplier, SupplierMessage, SupplierPurchase,
                      OrderReference, BalanceObservation, BalanceMovement, AuditEvent)
-from .parser import parse, money
+from .parser import parse, money, looks_like_order
 
 
 def _issue(order, reason):
@@ -37,7 +37,7 @@ def _refresh(order, *, notify=True):
         return
     if not order.review_reason:
         order.state = (DigitalOrder.State.READY if order.goods_received and order.checklist_received else
-                       DigitalOrder.State.GOODS if order.checklist_received else DigitalOrder.State.CHECKLIST)
+                       DigitalOrder.State.GOODS if order.items else DigitalOrder.State.CHECKLIST)
         order.revision += 1
         order.save(update_fields=['state', 'revision', 'updated_at'])
     # Покупателя и цену можно подготовить до готовности. Подтверждение продажи
@@ -48,7 +48,8 @@ def _refresh(order, *, notify=True):
 
 
 def _clear_resolved_status_warnings(order, parsed):
-    if parsed.get('kind') != 'checklist' or parsed.get('issues') or not order.checklist_received:
+    if parsed.get('kind') != 'checklist' or (
+            parsed.get('issues') and not _waiting_checklist(parsed)):
         return
     resolved = {'Нет выполненного статуса', 'Нет подтверждения оплаты поставщику'}
     remaining = '; '.join(part for part in order.review_reason.split('; ') if part and part not in resolved)
@@ -56,6 +57,34 @@ def _clear_resolved_status_warnings(order, parsed):
         order.review_reason = remaining
         order.save(update_fields=['review_reason'])
         AuditEvent.objects.create(order=order, kind='checklist_status_updated', detail='Прежние замечания о статусе устранены')
+
+
+def _waiting_checklist(parsed):
+    return (parsed.get('waiting') is True and parsed.get('kind') == 'checklist'
+            and parsed.get('issues') == ['Нет выполненного статуса'])
+
+
+def _supplier_cancelled(order, message, parsed):
+    """Отмена поставщика останавливает входящий заказ, но не сторнирует деньги и Sale."""
+    reason = 'Поставщик сообщил об отмене заказа'
+    if parsed.get('unverified_forward'):
+        _issue(order, reason + '; автор пересылки не подтверждён')
+    elif order.sale_id:
+        _issue(order, reason + '; проверьте уже созданную продажу и возврат отдельно')
+    elif order.references.count() != parsed.get('group_count', len(parsed.get('numbers', []))):
+        _issue(order, reason + '; отмена части группы требует проверки')
+    else:
+        order.state, order.revision = DigitalOrder.State.CANCELLED, order.revision + 1
+        order.review_reason = reason
+        order.save(update_fields=['state', 'revision', 'review_reason', 'updated_at'])
+        for notice in order.notification_set.filter(state='queued'):
+            notice.state = 'revoked'
+            notice.save(update_fields=['state'])
+        from .notifications import enqueue_order
+        enqueue_order(order, event=f'cancelled:{order.revision}', extra=reason)
+    AuditEvent.objects.create(order=order, message=message, kind='supplier_cancelled',
+        detail='Отмена поставщика сохранена; финансовые движения и снимки продаж не изменены')
+    return order
 
 
 def _same_checklist_snapshot(before, after):
@@ -67,6 +96,22 @@ def _same_checklist_snapshot(before, after):
         and rows(before) == rows(after)
         and before.get('total') == after.get('total')
         and sorted(before.get('numbers', [])) == sorted(after.get('numbers', [])))
+
+
+def _pending_checklist_transition(previous, parsed):
+    """Первый чек-лист того же номера завершает уведомление «принят в работу»."""
+    if parsed.get('kind') != 'checklist' or any(
+            issue != 'Нет выполненного статуса' for issue in parsed.get('issues', [])):
+        return False
+    before = previous.parsed
+    if before.get('kind') == 'unparsed':
+        # Старые сохранённые заглушки проверяем по зашифрованному оригиналу,
+        # не считаем произвольный неизвестный текст ожидаемым переходом.
+        from .crypto import decrypt
+        before = parse(decrypt(previous.encrypted_payload).get('text', '')) or {}
+    numbers=set(parsed.get('numbers', []))
+    return (before.get('kind') == 'pending' and bool(before.get('numbers'))
+            and set(before['numbers']) <= numbers and len(numbers)==before.get('group_count',1))
 
 
 def expected_balance(supplier):
@@ -105,12 +150,25 @@ def _observation(message, parsed, *, late=False):
 
 
 def _order_for(message, parsed):
+    from .api_import import expand_reply_group
+    expand_reply_group(message,parsed)
     numbers = parsed.get('numbers', [])
     ids = set(OrderReference.objects.filter(supplier=message.supplier, number__in=numbers).values_list('order_id', flat=True))
+    from .api_import import uncertain_reference
+    if uncertain_reference(message,parsed,ids):
+        return None
     # Версии одного сообщения принадлежат тому же заказу, даже если поставщик
     # заменил номера. При пересечении с другой записью нужна явная проверка.
-    ids.update(SupplierMessage.objects.filter(supplier=message.supplier, chat_id=message.chat_id,
-        message_id=message.message_id, order__isnull=False).values_list('order_id', flat=True))
+    previous = SupplierMessage.objects.filter(supplier=message.supplier, chat_id=message.chat_id,
+        message_id=message.message_id, order__isnull=False)
+    if numbers:
+        # Свободный ответ мог попасть в старую переписку до появления чек-листа.
+        # Его унаследованные номера не заменяют явные номера новой закупки.
+        previous = previous.filter(~Q(kind='data') | Q(order__references__number__in=numbers))
+        from .api_import import available
+        if available():
+            previous=previous.exclude(order__audit__kind='api_group_adopted')
+    ids.update(previous.values_list('order_id', flat=True))
     reply = parsed.get('reply_to_message_id')
     if reply:
         replied = SupplierMessage.objects.filter(supplier=message.supplier, chat_id=message.chat_id,
@@ -121,6 +179,10 @@ def _order_for(message, parsed):
             replied = replied.filter(order__references__number__in=numbers)
         ids.update(replied.values_list('order_id', flat=True))
     if len(ids) > 1:
+        from .api_import import telegram_group
+        grouped=telegram_group(message,parsed,ids)
+        if grouped is not None:
+            return grouped
         for order in DigitalOrder.objects.filter(pk__in=ids):
             _issue(order, 'Набор номеров пересекает несколько существующих заказов')
         return None
@@ -150,17 +212,22 @@ def _item_signature(items):
     return sorted((row['name'], money(row['cost'])) for row in items)
 
 
-def _apply(message, parsed):
-    order = _order_for(message, parsed)
+def _apply(message, parsed, *, order=None):
+    order = order if order is not None else _order_for(message, parsed)
     if order is None:
         return None
     message.order = order
     message.save(update_fields=['order'])
+    from .api_import import telegram_observation
+    if telegram_observation(message,parsed,order):
+        return order
     if order.source == 'api_v2':
         AuditEvent.objects.create(order=order, message=message, kind='api_message_linked')
         return order
     if order.processing_stopped:
         return order
+    if parsed['kind'] == 'cancelled' or parsed.get('cancelled'):
+        return _supplier_cancelled(order, message, parsed)
     if parsed['kind'] == 'checklist':
         issues = list(parsed['issues'])
         if order.checklist_received:
@@ -175,7 +242,7 @@ def _apply(message, parsed):
         order.save(update_fields=['items', 'cost', 'checklist_received', 'updated_at'])
         if not issues and not parsed.get('unverified_forward'):
             SupplierPurchase.objects.get_or_create(order=order, defaults={'message': message, 'amount': order.cost, 'occurred_at': message.occurred_at})
-        elif issues:
+        elif issues and not _waiting_checklist(parsed):
             _issue(order, '; '.join(issues))
         # Готовность могла прийти раньше чек-листа: проверяем фактический состав без арифметики номеров.
         goods = list(order.messages.filter(kind='goods'))
@@ -185,17 +252,73 @@ def _apply(message, parsed):
                 order.save(update_fields=['goods_received'])
             else:
                 _issue(order, 'Готовность не совпадает с количеством/номерами группы')
+        if not order.goods_received:
+            from .account_ingestion import accept_complete_account
+            for account_message in order.messages.filter(kind='data').order_by('-pk'):
+                if accept_complete_account(account_message,order): break
     elif parsed['kind'] == 'goods':
         if order.checklist_received and not _goods_matches(order, parsed):
             _issue(order, 'Неоднозначная группа готовности; проверьте состав')
         else:
             order.goods_received = True
             order.save(update_fields=['goods_received'])
+    elif parsed['kind']=='data':
+        from .account_ingestion import accept_complete_account
+        accept_complete_account(message,order)
     if parsed.get('unverified_forward'):
         _issue(order, 'Пересылка без проверяемого исходного автора требует проверки')
+    if parsed['kind'] == 'unparsed':
+        _issue(order, 'Формат сообщения о заказе не распознан; оригинал сохранён. Проверьте состав вручную.')
     _refresh(order, notify=False)
     AuditEvent.objects.create(order=order, message=message, kind='supplier_' + parsed['kind'])
     return order
+
+
+def _migrate_supplier_chat(source):
+    """Сервисное событие Telegram переносит разрешённый чат до подтверждения offset."""
+    if not isinstance(source, dict) or not isinstance(source.get('chat'), dict):
+        return None
+    chat = source['chat']
+    to_id, from_id = source.get('migrate_to_chat_id'), source.get('migrate_from_chat_id')
+    if bool(to_id) == bool(from_id):
+        return None
+    old, new = (chat.get('id'), to_id) if to_id else (from_id, chat.get('id'))
+    if (any(type(value) is not int or not -2**63 < value < 0 for value in (old, new))
+            or old == new or chat.get('type') != ('group' if to_id else 'supergroup')):
+        return None
+    suppliers = list(Supplier.objects.select_for_update())
+    sources = [row for row in suppliers if old in row.chat_ids]
+    targets = [row for row in suppliers if new in row.chat_ids]
+    if not sources:
+        return new if len(targets) == 1 else None  # Второе событие того же переноса.
+    if len(sources) != 1 or any(row.pk != sources[0].pk for row in targets):
+        raise ValidationError('Новый чат уже связан с другим цифровым поставщиком. Проверьте перенос группы.')
+    supplier = sources[0]
+    supplier.chat_ids = list(dict.fromkeys(new if value == old else value for value in supplier.chat_ids))
+    supplier.full_clean()
+    supplier.save(update_fields=['chat_ids'])
+    AuditEvent.objects.create(kind='supplier_chat_migrated', detail=f'supplier={supplier.pk}; old={old}; new={new}')
+    return new
+
+
+def _verified_forward_actor(source, supplier):
+    """Сотрудник восстанавливает только оригинал с подтверждённым автором поставщика."""
+    origin = source.get('forward_origin')
+    sender = source.get('from', {})
+    if (not isinstance(origin, dict) or origin.get('type') != 'user'
+            or not isinstance(origin.get('sender_user'), dict)
+            or origin['sender_user'].get('id') not in supplier.sender_ids or sender.get('is_bot')):
+        return None
+    from telegram_bots.models import StaffBotAccess
+    from telegram_bots.access import check_access, BotDenied
+    for access in StaffBotAccess.objects.filter(telegram_user_id=sender.get('id'), allowed=True, revoked_at__isnull=True):
+        try:
+            actor = check_access(access)
+        except BotDenied:
+            continue
+        if actor.has_perms(('digital_sales.create_digital_sales', 'digital_sales.telegram_digital_sales', 'sales.create_sale')):
+            return actor
+    return None
 
 
 @retry_database_lock
@@ -214,6 +337,15 @@ def accept_update(update, *, owner=None):
     def acknowledge():
         bot.next_update_id = update['update_id'] + 1
         bot.save(update_fields=['next_update_id', 'last_chat_id', 'bot_messages', 'human_messages', 'forwarded_messages'])
+    migrated_to = _migrate_supplier_chat(source)
+    if migrated_to is not None:
+        bot.last_chat_id = migrated_to
+        acknowledge()
+        return None
+    from .request_ingestion import ingest as ingest_request
+    if ingest_request(update):
+        acknowledge()
+        return None
     from digital_shop.telegram import ingest as ingest_shop
     if ingest_shop(update):
         acknowledge()
@@ -235,7 +367,11 @@ def accept_update(update, *, owner=None):
         return None
     candidates = [row for row in Supplier.objects.select_for_update() if chat_id in row.chat_ids]
     supplier = candidates[0] if len(candidates) == 1 else None
-    if not supplier or sender_id not in supplier.sender_ids:
+    recovery_actor = _verified_forward_actor(source, supplier) if supplier and sender_id not in supplier.sender_ids else None
+    if not supplier or sender_id not in supplier.sender_ids and recovery_actor is None:
+        if supplier:
+            from .account_ingestion import quarantine_account_source
+            quarantine_account_source(source,supplier)
         acknowledge()
         return None
     bot.last_chat_id = chat_id
@@ -244,7 +380,12 @@ def accept_update(update, *, owner=None):
     forwarded = isinstance(source.get('forward_origin'), dict)
     bot.forwarded_messages += forwarded
     text = source.get('text', source.get('caption', ''))
-    parsed = parse(text)
+    try:
+        parsed = parse(text)
+    except ValidationError:
+        parsed = None
+    if parsed is None and looks_like_order(text):
+        parsed = {'kind': 'unparsed', 'numbers': [], 'balance': None}
     if not parsed and (source.get('document') or source.get('photo') or text):
         reply = source.get('reply_to_message')
         reply_id = reply.get('message_id') if isinstance(reply, dict) else None
@@ -252,14 +393,27 @@ def accept_update(update, *, owner=None):
                     order__isnull=False).select_related('order').order_by('-edit_version').first() if type(reply_id) is int else None
         if known:
             numbers = list(known.order.references.values_list('number', flat=True))
+            if not numbers:
+                from .api_import import available
+                if available():
+                    numbers=list(OrderReference.objects.filter(order__linked_messages__message=known).values_list('number',flat=True).distinct())
             if numbers and isinstance(text, str) and len(text) <= 32768:
-                # Reply с данными не равен подтверждению готовности: даже «завтра
-                # сделаем» может быть ответом на чек-лист. Готовность даёт только
-                # явное сообщение поставщика либо ручная проверка сотрудника.
+                # Обычный reply не подтверждает выполнение. Полные реквизиты
+                # аккаунта дополнительно проверяются в account_ingestion.
                 parsed = {'kind': 'data', 'balance': None, 'numbers': numbers, 'group_count': 1}
+    if not parsed or parsed.get('kind') in ('unparsed','data'):
+        from .account_ingestion import looks_account_data,account_numbers
+        if looks_account_data(text):
+            parsed={'kind':'data','numbers':account_numbers(source,supplier,text),'balance':None,'group_count':1}
     if not parsed:
         acknowledge()
         return None
+    if parsed.get('kind')=='data':
+        from .account_ingestion import account_match_hints
+        reply_hint,reference_hints=account_match_hints(source,text)
+        parsed['account_reply_to_message_id']=reply_hint
+        parsed['account_references']=sorted(reference_hints)[:100]
+        parsed['account_references_overflow']=len(reference_hints)>100
     origin = source.get('forward_origin') if forwarded else {}
     stamp = origin.get('date') or source.get('date')
     if (type(stamp) is not int or type(source.get('message_id')) is not int
@@ -268,7 +422,7 @@ def accept_update(update, *, owner=None):
         return None
     occurred = datetime.fromtimestamp(stamp, tz=dt_timezone.utc)
     reply = source.get('reply_to_message')
-    parsed['reply_to_message_id'] = reply.get('message_id') if isinstance(reply, dict) else None
+    parsed['reply_to_message_id'] = reply.get('message_id') if isinstance(reply, dict) and parsed['kind'] != 'unparsed' else None
     original_sender, original_chat = origin.get('sender_user'), origin.get('chat')
     origin_id = ((original_sender.get('id') if isinstance(original_sender, dict) else None)
                  or (original_chat.get('id') if isinstance(original_chat, dict) else None))
@@ -278,6 +432,9 @@ def accept_update(update, *, owner=None):
         file = source['photo'][-1]
     file = file if isinstance(file, dict) else None
     payload = {'text': text, 'forward_origin': origin, 'attachments': []}
+    from .request_results import credential_blocks
+    blocks=credential_blocks(source,text)
+    if blocks: payload['credential_blocks']=blocks
     if file:
         if not isinstance(file.get('file_id'), str) or (file.get('file_size') is not None and type(file['file_size']) is not int):
             acknowledge()
@@ -293,14 +450,29 @@ def accept_update(update, *, owner=None):
         acknowledge()
         return None
     previous = SupplierMessage.objects.filter(chat_id=chat_id, message_id=source['message_id']).order_by('-edit_version', '-pk').first()
-    if SupplierMessage.objects.filter(chat_id=chat_id, message_id=source['message_id'], edit_version=version).exists():
-        acknowledge()
-        return None
+    # edit_date Telegram имеет точность до секунды: поставщик успевает
+    # заменить «принят в работу» полным чек-листом в ту же секунду.
+    # Повторы уже отсеяны fingerprint выше. Разный оригинал сохраняем новой
+    # локальной версией, а настоящий edit_date оставляем в метаданных.
+    parsed['source_edit_date'] = version
+    if previous and version <= previous.edit_version:
+        version = previous.edit_version + 1
     event = SupplierMessage.objects.create(supplier=supplier, chat_id=chat_id, message_id=source['message_id'],
         edit_version=version, sender_id=sender_id, occurred_at=occurred, forwarded=forwarded, kind=parsed['kind'],
         fingerprint=fingerprint, encrypted_payload=encrypt(payload), parsed=parsed,
         attachment_state='pending' if file else 'none')
-    order = _apply(event, parsed) if parsed['kind'] != 'balance' else None
+    if version != parsed['source_edit_date']:
+        AuditEvent.objects.create(message=event, kind='message_edit_collision',
+            detail=f"source_edit_date={parsed['source_edit_date']}; local_version={version}")
+    if recovery_actor:
+        AuditEvent.objects.create(message=event, actor=recovery_actor, kind='supplier_forward_recovered',
+            detail='Сотрудник переслал оригинал с подтверждённым автором поставщика; номера и закупочные снимки проверяются штатно.')
+    unlinked_account=parsed['kind']=='data' and not parsed.get('numbers')
+    order = _apply(event, parsed) if parsed['kind'] != 'balance' and not unlinked_account else None
+    if unlinked_account:
+        from .notifications import enqueue_alert
+        enqueue_alert(f'account_unmatched:{event.pk}','Получены данные аккаунта без однозначной связи с заказом. '
+            f'Оригинал сохранён, требуется сопоставление в CRM (сообщение {event.pk}).')
     if order is None and parsed['kind'] == 'balance' and parsed.get('reply_to_message_id'):
         linked = SupplierMessage.objects.filter(supplier=supplier, chat_id=chat_id,
             message_id=parsed['reply_to_message_id'], order__isnull=False).select_related('order').first()
@@ -314,8 +486,17 @@ def accept_update(update, *, owner=None):
             event.save(update_fields=['attachment_state'])
         acknowledge()
         return order
-    if previous and order and not _same_checklist_snapshot(previous.parsed, parsed):
-        _issue(order, 'Сообщение отредактировано поставщиком; требуется проверка')
+    if previous and order and previous.order_id in (None, order.pk):
+        if _pending_checklist_transition(previous, parsed):
+            resolved = 'Формат сообщения о заказе не распознан; оригинал сохранён. Проверьте состав вручную.'
+            # В прежней версии заглушка могла уже отправить заказ на проверку.
+            # Убираем лишь это замечание, не снимаем другие причины проверки.
+            remaining = order.review_reason.replace(resolved, '').strip('; ')
+            if remaining != order.review_reason:
+                order.review_reason = remaining
+                order.save(update_fields=['review_reason'])
+        elif parsed['kind'] != 'cancelled' and not parsed.get('cancelled') and not _same_checklist_snapshot(previous.parsed, parsed):
+            _issue(order, 'Сообщение отредактировано поставщиком; требуется проверка')
     if order:
         _clear_resolved_status_warnings(order, parsed)
     if file and order:
@@ -329,6 +510,13 @@ def accept_update(update, *, owner=None):
             'Автоматическое зачисление заблокировано. Проверьте сообщение и баланс в CRM.')
     if order:
         _refresh(order)
+        from .request_matching import observe
+        observe(order,event)
+        order.refresh_from_db()
+        from .account_ingestion import reconcile_account_messages
+        if reconcile_account_messages(order,event):
+            _refresh(order)
+            observe(order,event)
     acknowledge()
     return order
 
@@ -356,6 +544,8 @@ def resolve_order(*, actor, order_id, revision, reason):
     if order.source == 'api_v2':
         raise ValidationError('Этот заказ проверяется в панели цифрового магазина.')
     _version(order, revision)
+    from .api_import import has_open_conflict
+    if has_open_conflict(order): raise ValidationError('Сначала разрешите расхождения источников в сверке API и Telegram.')
     if not str(reason or '').strip():
         raise ValidationError('Укажите причину проверки.')
     from .services import normalized_items
@@ -367,7 +557,11 @@ def resolve_order(*, actor, order_id, revision, reason):
     order.review_reason = ''
     order.save(update_fields=['review_reason'])
     AuditEvent.objects.create(order=order, actor=actor, kind='review_resolved', detail=reason[:500])
-    if not SupplierPurchase.objects.filter(order=order).exists():
+    from .api_import import accounted_cost
+    covered=accounted_cost(order)
+    if covered is not None and covered!=order.cost:
+        raise ValidationError('Состав не совпадает с подтверждённым финансовым покрытием API.')
+    if covered is None and not SupplierPurchase.objects.filter(order=order).exists():
         SupplierPurchase.objects.create(order=order, message=order.messages.filter(kind='checklist').first(),
                                        amount=order.cost, occurred_at=timezone.now())
     _refresh(order)
@@ -392,7 +586,9 @@ def confirm_fulfillment(*, actor, order_id, revision):
     if sum((money(row['cost']) for row in rows), Decimal(0)) != order.cost:
         raise ValidationError('Сумма состава не совпадает с итогом заказа.')
     purchase = SupplierPurchase.objects.filter(order=order, superseded_by__isnull=True).first()
-    if not purchase or purchase.amount != order.cost:
+    from .api_import import accounted_cost
+    covered=accounted_cost(order)
+    if (covered is not None and covered!=order.cost) or (covered is None and (not purchase or purchase.amount!=order.cost)):
         raise ValidationError('Сначала подтвердите корректный расход поставщика по чек-листу.')
     if order.messages.filter(attachment_state__in=['pending', 'error']).exists():
         raise ValidationError('Сначала сохраните вложения или разрешите ошибку их получения.')
@@ -470,6 +666,8 @@ def correct_checklist(*, actor, order_id, revision, items, reason, goods_confirm
     Supplier.objects.select_for_update().get(pk=source.supplier_id)
     order = DigitalOrder.objects.select_for_update().get(pk=order_id)
     _version(order, revision)
+    from .api_import import has_open_conflict
+    if has_open_conflict(order): raise ValidationError('Сначала разрешите финансовые расхождения в сверке API и Telegram.')
     if order.sale_id or not str(reason or '').strip():
         raise ValidationError('Подтверждённую Sale не переписываем; для исправления нужна причина.')
     rows = normalized_items(items)
@@ -483,10 +681,15 @@ def correct_checklist(*, actor, order_id, revision, items, reason, goods_confirm
     order.goods_received = order.goods_received or goods_confirmed
     order.review_reason = ''
     order.save(update_fields=['items', 'cost', 'checklist_received', 'goods_received', 'review_reason'])
-    purchase, created = SupplierPurchase.objects.get_or_create(order=order, defaults={'amount': order.cost, 'occurred_at': timezone.now()})
-    if not created and purchase.amount != order.cost:
-        purchase.amount = order.cost
-        purchase.save(update_fields=['amount'])
+    from .api_import import accounted_cost
+    covered=accounted_cost(order)
+    if covered is not None and covered!=order.cost:
+        raise ValidationError('Стоимость уже покрыта расходом API. Изменение финансовой суммы требует отдельной сверки.')
+    if covered is None:
+        purchase, created = SupplierPurchase.objects.get_or_create(order=order, defaults={'amount': order.cost, 'occurred_at': timezone.now()})
+        if not created and purchase.amount != order.cost:
+            purchase.amount = order.cost
+            purchase.save(update_fields=['amount'])
     AuditEvent.objects.create(order=order, actor=actor, kind='checklist_corrected', detail=f'cost={before} -> {order.cost}; {reason[:350]}')
     _refresh(order)
     return order
@@ -497,7 +700,9 @@ def correct_checklist(*, actor, order_id, revision, items, reason, goods_confirm
 def attach_message(*, actor, order_id, message_id, revision, reason):
     from .services import require, _version, record_id
     actor = require(actor, 'digital_sales.create_digital_sales', 'sales.create_sale')
-    order = DigitalOrder.objects.select_for_update().get(pk=order_id)
+    source = DigitalOrder.objects.get(pk=order_id)
+    Supplier.objects.select_for_update().get(pk=source.supplier_id)
+    order = DigitalOrder.objects.select_for_update().get(pk=source.pk)
     _version(order, revision)
     message = SupplierMessage.objects.select_for_update().filter(pk=record_id(message_id)).first()
     if message is None:
@@ -506,6 +711,12 @@ def attach_message(*, actor, order_id, message_id, revision, reason):
         raise ValidationError('Выберите несвязанное сообщение этого поставщика и укажите причину.')
     message.order = order
     message.save(update_fields=['order'])
+    if (message.kind == 'checklist' and message.parsed.get('kind') == 'checklist'
+            and not order.sale_id and order.source != 'api_v2'
+            and set(message.parsed.get('numbers', [])) == set(order.references.values_list('number', flat=True))):
+        # Совпадающий чек-лист заполняет состав и расход; ручная проверка ниже
+        # остаётся обязательной, подтверждённые снимки не перезаписываются.
+        _apply(message, message.parsed, order=order)
     if message.kind == 'goods' and not order.sale_id:
         order.goods_received = True
         order.save(update_fields=['goods_received'])

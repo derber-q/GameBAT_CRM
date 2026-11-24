@@ -89,13 +89,14 @@ def financial_operations(filters, sales):
             operations.append(FinancialOperation(entry.created_at, f'{entry.get_operation_type_display()} · заказ №{order.pk}',
                 order.partner_name_snapshot or order.recipient, None, entry.amount, entry.signed_amount,
                 comment=entry.comment, order_id=order.pk))
-    # Внесение предоплаты — реальные деньги, но не выручка от товаров.
+    # Пополнение и возврат предоплаты — движение денег, но не выручка от товаров.
     # Оплата со счёта уже присутствует строкой продажи с actual_money=0.
     # Перенос отражён в журнале долга и не является новым поступлением.
     if not any(filters.get(key) for key in ('channels', 'operation_kind', 'sale_ids', 'product_query',
             'platform', 'game_series', 'brand', 'product_type', 'arbitrary_partner_name')) and all(
             filters.get(key) is None for key in ('min_profit', 'max_profit')):
-        prepayments = PrepaymentTransaction.objects.filter(kind=PrepaymentTransaction.Kind.DEPOSIT)
+        prepayments = PrepaymentTransaction.objects.filter(kind__in=(
+            PrepaymentTransaction.Kind.DEPOSIT, PrepaymentTransaction.Kind.DECREASE))
         for key, lookup in (('date_from', 'created_at__date__gte'), ('date_to', 'created_at__date__lte'),
                             ('warehouse', 'warehouse'), ('partner', 'creditor__partner')):
             if filters.get(key):
@@ -107,5 +108,6 @@ def financial_operations(filters, sales):
             prepayments = prepayments.filter(money_source_type__in=sources)
         for entry in prepayments:
             operations.append(FinancialOperation(entry.created_at, entry.get_kind_display(),
-                entry.partner_name_snapshot, None, entry.amount, actual_money=entry.amount, comment=entry.comment))
+                entry.partner_name_snapshot, None, entry.amount,
+                actual_money=entry.delta if entry.money_source_type != 'offset' else ZERO, comment=entry.comment))
     return sorted(operations, key=lambda row: row.date, reverse=True)

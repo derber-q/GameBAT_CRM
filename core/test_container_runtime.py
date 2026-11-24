@@ -23,6 +23,16 @@ class ContainerPolicyTests(TestCase):
 
 
 class WorkerShutdownTests(SimpleTestCase):
+    def test_only_disabled_purchase_schema_can_be_deferred(self):
+        from types import SimpleNamespace
+        from core.management.commands.check_runtime_schema import required_migrations
+        hybrid = SimpleNamespace(app_label='digital_sales', name='0009_hybrid_supplier_purchases')
+        other = SimpleNamespace(app_label='sales', name='future_schema')
+        self.assertEqual(required_migrations([(hybrid, False)], purchase_sync_available=False), [])
+        self.assertEqual(required_migrations([(hybrid, False)], purchase_sync_available=True), [hybrid])
+        self.assertEqual(required_migrations([(hybrid, False), (other, False)], purchase_sync_available=False), [other])
+        self.assertEqual(required_migrations([(hybrid, True)], purchase_sync_available=False), [hybrid])
+
     def test_container_entry_rejects_test_mode_before_commands(self):
         from GameBAT_CRM.container_runtime import main
         with patch.dict(os.environ, {'GAMEBAT_ENV': 'local_test'}), \

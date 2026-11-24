@@ -102,14 +102,14 @@ class SaleDiscountTests(TestCase):
         self.assertEqual(item.unit_discount, Decimal("-50.01"))
         self.assertEqual(item.effective_unit_price, Decimal("550.01"))
         self.assertEqual(item.price_adjustment_display, "+50.01")
-        self.assertEqual(item.avito_commission_amount, Decimal("5.50"))
+        self.assertEqual(item.avito_commission_amount, Decimal("5.00"))
         self.assertEqual((sale.total_amount, sale.cash_received_amount, sale.extra_cash_amount),
                          (Decimal("1100.02"), Decimal("1100.02"), Decimal("0")))
         self.warehouse.cash_register.refresh_from_db()
         self.assertEqual(self.warehouse.cash_register.balance, Decimal("1100.02"))
         report = build_sales_statistics_report({})
         self.assertEqual((report.totals.actual_revenue, report.totals.profit),
-                         (Decimal("1100.02"), Decimal("894.50")))
+                         (Decimal("1100.02"), Decimal("895.00")))
         self.client.force_login(self.user)
         self.assertContains(self.client.get(reverse("sales:detail", args=(sale.pk,))), "+50.01")
 
@@ -208,7 +208,7 @@ class MixedConsignmentSaleTests(TestCase):
         )[0]
         self.assertNotIn("dataset.unitCost", consignment_script)
         self.assertIn('costCell.className = "numeric muted"; costCell.textContent = "—";', consignment_script)
-        self.assertContains(response, "stock-lines.js?v=20261116-scan-1")
+        self.assertContains(response, "stock-lines.js?v=20261121-drafts-1")
 
     def test_mixed_sale_consumes_each_inventory_source_once_and_cancel_restores_it(self):
         sale = create_sale(

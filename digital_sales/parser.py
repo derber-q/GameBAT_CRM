@@ -60,6 +60,14 @@ def topup_receipt(text, balance):
             'topup_issues': issues}
 
 
+def looks_like_order(text):
+    """Явные признаки заказа для сохранения непонятного формата без проведения закупки."""
+    if not isinstance(text, str) or len(text) > 32768:
+        return False
+    text = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('>'))
+    return bool(re.search(r'чек[\s\-–—‑]*лист\s+заказа|(?:ваш\s+)?заказ\s*#\s*\d', text, re.I))
+
+
 def parse(text):
     if not isinstance(text, str) or len(text) > 32768:
         return None
@@ -72,7 +80,7 @@ def parse(text):
         result = {'balance': str(money(('-' if balance[1] in ('-', '−') else '') + balance[2])) if balance else None}
     except ValidationError:
         result = {'balance': None}
-    if re.search(r'чек[ -]лист\s+заказа', text, re.I):
+    if re.search(r'чек[\s\-–—‑]*лист\s+заказа', text, re.I):
         rows, issues = [], []
         for line in text.splitlines():
             if not line.lstrip().startswith(('●', '•')):
@@ -96,8 +104,22 @@ def parse(text):
         payment_received = bool(re.search(r'оплата\s*:\s*✅\s*получена', text, re.I))
         if not numbers:
             issues.append('Нет номера поставщика')
+        status = re.search(r'статус\s*:\s*([^\n]+)', text, re.I)
+        status_text = status[1].casefold().replace('ё', 'е') if status else ''
+        cancelled = bool(re.fullmatch(r'[^\w]*отмен(?:а|ен)[^\w]*', status_text))
+        waiting = bool(re.fullmatch(r'[^\w]*(?:в очереди|в работе|ожидается)[^\w]*', status_text))
         return dict(result, kind='checklist', items=rows, numbers=numbers, total=str(total) if total is not None else None,
+                    cancelled=cancelled, waiting=waiting,
                     issues=issues, payment_received=payment_received)
+    cancelled = re.search(r'^[^\w\n]*(?:@[\w]+\s*\|\s*)?(?:ваш\s+)?заказ\s*#(\d{1,20})'
+                          r'(?:\+(\d{1,3}))?\s+отмен[её]н(?:ы)?(?:[.!]|\s|$)', text, re.I | re.M)
+    if cancelled:
+        return dict(result, kind='cancelled', numbers=[cancelled[1]], group_count=int(cancelled[2] or 0) + 1)
+    pending = re.search(r'^[^\w\n]*(?:ваш\s+)?заказ\s*#(\d{1,20})(?:\+(\d{1,3}))?\s+принят\s+в\s+работу\b', text, re.I | re.M)
+    if pending:
+        # Это начало жизненного цикла, а не расход или выдача. Номер нужен
+        # для последующего чек-листа, в том числе редактирования этого сообщения.
+        return dict(result, kind='pending', numbers=[pending[1]], group_count=int(pending[2] or 0)+1)
     ready = re.search(r'ваш\s+заказ\s*#(\d{1,20})(?:\+(\d{1,3}))?', text, re.I)
     if ready and ('готов' in text.lower() or '✅' in text):
         return dict(result, kind='goods', numbers=[ready[1]], group_count=int(ready[2] or 0) + 1)

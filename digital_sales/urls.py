@@ -1,8 +1,12 @@
 from django.urls import path
 from . import views
+from . import api_views
 
 app_name = 'digital_sales'
 urlpatterns = [
+    path('external/',api_views.dashboard,name='api_dashboard'),
+    path('external/<int:pk>/',api_views.detail,name='api_order'),
+    path('external/results/<int:pk>/',api_views.reveal_result,name='api_reveal'),
     path('', views.dashboard, name='dashboard'),
     path('buyers/new/', views.buyer_edit, name='buyer_create'),
     path('buyers/<int:pk>/', views.buyer_edit, name='buyer_edit'),

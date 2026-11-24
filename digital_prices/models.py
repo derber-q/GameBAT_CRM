@@ -194,6 +194,37 @@ class AuditEvent(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class RetailMarkup(models.Model):
+    """Розничные значения; пустое поле наследует общую наценку."""
+    product = models.OneToOneField(Product, null=True, blank=True, on_delete=models.PROTECT, related_name='retail_markup')
+    manual_entry = models.OneToOneField(ManualPriceEntry, null=True, blank=True, on_delete=models.PROTECT, related_name='retail_markup')
+    markup = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
+    markup_percent = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    markup_coefficient = models.DecimalField(max_digits=20, decimal_places=4, null=True, blank=True)
+    revision = models.PositiveIntegerField(default=1)
+    edited_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    edited_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(product__isnull=False, manual_entry__isnull=True) | Q(product__isnull=True, manual_entry__isnull=False), name='digital_retail_one_target'),
+            models.CheckConstraint(condition=Q(markup__isnull=True) | Q(markup__gte=0), name='digital_retail_markup_positive'),
+            models.CheckConstraint(condition=Q(markup_percent__isnull=True) | Q(markup_percent__gte=0), name='digital_retail_percent_positive'),
+            models.CheckConstraint(condition=Q(markup_coefficient__isnull=True) | Q(markup_coefficient__gte=0), name='digital_retail_coefficient_positive'),
+        ]
+
+
+class RetailPricingSettings(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    new_account_fee = models.DecimalField('Доплата за новый аккаунт, ₽', max_digits=20, decimal_places=2, null=True, blank=True)
+    revision = models.PositiveIntegerField(default=1)
+    edited_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name='+')
+    edited_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(new_account_fee__isnull=True) | Q(new_account_fee__gte=0), name='digital_retail_account_fee_positive')]
+
+
 class PriceBundle(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
@@ -222,6 +253,8 @@ class PricePage(models.Model):
 class BotBundle(models.Model):
     job = models.OneToOneField('telegram_bots.StaffBotJob', primary_key=True, on_delete=models.CASCADE)
     bundle = models.ForeignKey(PriceBundle, on_delete=models.PROTECT)
+    guide_state = models.CharField(max_length=12, default='pending', db_default='pending')
+    guide_message_id = models.BigIntegerField(null=True)
 
 
 class BuyerPriceRequest(models.Model):
@@ -248,6 +281,8 @@ class BuyerPriceDispatch(models.Model):
     chat = models.ForeignKey('digital_sales.BuyerBalanceChat', on_delete=models.PROTECT)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
     bundle = models.ForeignKey(PriceBundle, null=True, on_delete=models.PROTECT)
+    guide_state = models.CharField(max_length=12, default='pending', db_default='pending')
+    guide_message_id = models.BigIntegerField(null=True)
     state = models.CharField(max_length=12, default='queued')
     owner = models.UUIDField(null=True)
     attempts = models.PositiveSmallIntegerField(default=0)

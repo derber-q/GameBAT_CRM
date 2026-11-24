@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from core.decorators import permission_required_any
+from core.document_drafts import complete_document_draft
 from core.external_policy import require_live_operation
 from .models import AvitoBrowserOrder
 from . import avito_orders as service
@@ -75,6 +76,7 @@ def create(request, pk):
     from .views import _parse_lines, _posted_initial_items, _consignment_options, _sale_destination
     order = get_object_or_404(AvitoBrowserOrder.objects.select_related('sale'), pk=pk)
     if order.sale_id:
+        complete_document_draft(request, 'sale', order.creation_key)
         return _sale_destination(request, order.sale)
     initial = dict(sale_type=Sale.SaleType.AVITO, price_type=Sale.PriceType.RETAIL,
                    payment_method=Sale.PaymentMethod.BANK_TRANSFER_POSTPAY,
@@ -93,6 +95,7 @@ def create(request, pk):
                         cash_received_amount=form.cleaned_data['cash_received_amount'],
                         lines=_parse_lines(request.POST), creation_key=order.creation_key)
                     order.save(update_fields=['sale'])
+            complete_document_draft(request, 'sale', order.creation_key)
             return _sale_destination(request, order.sale)
         except ValidationError as error:
             form.add_error(None, error)

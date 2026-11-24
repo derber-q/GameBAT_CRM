@@ -13,7 +13,7 @@ CHANNELS = ((Sale.SaleType.YANDEX_MARKET, 'Яндекс Маркет'), (Sale.Sa
 
 def sales_queryset():
     return with_market_controls(Sale.objects.select_related(
-        'warehouse', 'created_by', 'cancelled_by', 'consignment_platform',
+        'warehouse', 'created_by', 'cancelled_by', 'consignment_platform', 'partner',
     ).prefetch_related('cd_items', 'tech_items', 'custom_items', 'consignment_items'))
 
 
@@ -79,6 +79,7 @@ def list_groups(request, state):
             return '?' + params.urlencode()
         groups.append({
             'kind': kind, 'label': label, 'sale_types': sale_types, 'page': page,
+            'page_parameter': page_key, 'page_anchor': f'group-{kind}',
             'column_count': (9 if kind == Sale.SaleType.WHOLESALE else 8) + {
                 'completed': 1, 'cancelled': 2,
             }.get(state, 0),

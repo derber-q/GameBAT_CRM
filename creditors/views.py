@@ -139,12 +139,14 @@ def creditor_prepayment(request, pk, transfer=False):
             fund_prepayment(actor=request.user, creditor_id=creditor.pk,
                 warehouse_id=form.cleaned_data["warehouse"].pk, amount=form.cleaned_data["amount"],
                 operation_key=form.cleaned_data["operation_key"], transfer=transfer,
+                decrease=form.cleaned_data["direction"] == "decrease",
                 money_source_type=form.cleaned_data.get("money_source_type", "offset"),
                 comment=form.cleaned_data["comment"])
         except ValidationError as exc:
             form.add_error(None, exc)
         else:
             messages.success(request, "Предоплата зачислена. Задолженность перенесена без движения денег." if transfer else
+                             "Предоплата уменьшена, причина сохранена в истории." if form.cleaned_data["direction"] == "decrease" else
                              "Предоплата зачислена на отдельный счёт партнёра.")
             return redirect("creditors:detail", pk=creditor.pk)
     return render(request, "creditors/prepayment.html", {"creditor": creditor, "form": form, "transfer": transfer})

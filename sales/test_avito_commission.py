@@ -1,10 +1,12 @@
 from decimal import Decimal
 from io import BytesIO
+import json
+from pathlib import Path
 
 from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.http import QueryDict
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from openpyxl import load_workbook
 
@@ -12,12 +14,23 @@ from accounts.models import User
 from catalog.models import CD, Platform
 from warehouse.models import CDWarehouseStock, Warehouse
 
-from .commissions import calculate_avito_commission
+from .commissions import calculate_avito_commission, calculate_avito_commissions
 from .models import Sale
-from .services import cancel_sale, create_sale, edit_postpay_sale_items
+from .services import cancel_sale, create_sale, edit_postpay_sale_items, mark_sale_paid
 from .statistics_excel import render_statistics_workbook
 from .statistics_service import build_sales_statistics_report
 from .views import _parse_lines
+
+
+class AvitoCommissionFormulaTests(SimpleTestCase):
+    def test_payouts_match_avito_examples_with_separate_rounding_per_line(self):
+        cases = json.loads(Path(__file__).with_name('avito_commission_cases.json').read_text(encoding='utf-8'))
+        for case in cases:
+            with self.subTest(lines=case['lines']):
+                lines = list(map(Decimal, case['lines']))
+                extra = Decimal(case.get('extra', '0'))
+                net = sum(lines) + extra - sum(calculate_avito_commissions(lines, extra_amount=extra))
+                self.assertEqual(net, Decimal(case['net']))
 
 
 class AvitoCommissionTests(TestCase):
@@ -54,14 +67,14 @@ class AvitoCommissionTests(TestCase):
             cash_received_amount=received, note=note,
          partner_name='Тестовый заказчик' if sale_type == 'wholesale' else '')
 
-    def test_formula_uses_half_up_rounding_and_one_ruble_minimum(self):
+    def test_formula_rounds_down_to_whole_rubles_with_one_ruble_minimum(self):
         self.assertEqual(
             calculate_avito_commission(Decimal("10000.00"), enabled=True),
             Decimal("50.00"),
         )
         self.assertEqual(
             calculate_avito_commission(Decimal("1001.00"), enabled=True),
-            Decimal("5.01"),
+            Decimal("5.00"),
         )
         self.assertEqual(
             calculate_avito_commission(Decimal("100.00"), enabled=True),
@@ -89,6 +102,38 @@ class AvitoCommissionTests(TestCase):
         self.assertEqual(item.line_total, Decimal("19000.00"))
         self.assertEqual(item.avito_commission_amount, Decimal("95.00"))
         self.assertEqual(sale.total_amount, Decimal("19000.00"))
+
+    def test_nintendo_surcharge_is_taxed_for_both_adjustment_and_received_fields(self):
+        from catalog.models import Tech, Brand, ProductType
+        from warehouse.models import TechWarehouseStock
+        tech = Tech.objects.create(name='Nintendo Switch 2', avito_price='45990.00', cost='43279.54',
+            brand=Brand.objects.create(name='Nintendo'), product_type=ProductType.objects.create(name='Консоль'))
+        TechWarehouseStock.objects.create(warehouse=self.warehouse, tech=tech, quantity=5)
+        for method, discount, received in [('bank_account', '-1010', None),
+                ('bank_account', '0', '47000'), ('bank_transfer_postpay', '0', '47000')]:
+            with self.subTest(method=method, discount=discount):
+                sale = self.create(payment_method=method, note='Доплата за Nintendo',
+                    received=received, lines=[dict(product_type='tech', product_id=tech.pk,
+                        quantity=1, unit_discount=discount)])
+                if method == 'bank_transfer_postpay':
+                    from .services import advance_order_status
+                    self.assertEqual(sale.tech_items.get().avito_commission_amount, Decimal('229.00'))
+                    advance_order_status(actor=self.user, sale_id=sale.pk, next_status='assembled')
+                    advance_order_status(actor=self.user, sale_id=sale.pk, next_status='delivered')
+                    sale = mark_sale_paid(actor=self.user, sale_id=sale.pk, cash_received_amount=received)
+                self.assertEqual(sale.tech_items.get().avito_commission_amount, Decimal('235.00'))
+                self.assertEqual(sale.total_amount + sale.extra_cash_amount - Decimal('235'), Decimal('46765.00'))
+                self.assertEqual(sale.cash_received_amount, Decimal('47000.00'))
+                self.assertFalse(sale.cash_transactions.exists())
+                report = build_sales_statistics_report({'sale_ids': [sale.pk]})
+                self.assertEqual(report.totals.commission, Decimal('235.00'))
+                self.assertEqual(report.totals.profit, Decimal('3485.46'))
+
+    def test_extra_received_is_shared_between_product_and_custom_commission_bases(self):
+        sale = self.create(received='30000', lines=[self.line(), dict(product_type='custom',
+            name='Дополнение', quantity=1, unit_price='10000', unit_cost='0')])
+        self.assertEqual(sale.cd_items.get().avito_commission_amount, Decimal('75.00'))
+        self.assertEqual(sale.custom_items.get().avito_commission_amount, Decimal('75.00'))
 
     def test_avito_commission_is_mandatory_and_non_avito_has_zero(self):
         for requested in (False, None, "invalid"):
@@ -252,10 +297,9 @@ class AvitoCommissionTests(TestCase):
             javascript = source.read()
         self.assertNotIn("avitoCommissionCheckbox", javascript)
         self.assertNotIn("Учитывать комиссию Avito 0,5%", javascript)
-        self.assertIn("(lineTotal + 100n) / 200n", javascript)
-        self.assertIn("roundedCommission > 100n ? roundedCommission : 100n", javascript)
-        self.assertIn("total - totalCommission", javascript)
-        self.assertIn('commissionPreview.textContent = `${formatMoney(commission)} ₽`', javascript)
+        self.assertIn("rounded > 100n ? rounded : 100n", javascript)
+        self.assertIn("total + extra - totalCommission", javascript)
+        self.assertIn('row.preview.textContent = `${formatMoney(commission)} ₽`', javascript)
         self.assertNotIn("Комиссия не учитывается", javascript)
         self.assertIn('column.hidden = !visible', javascript)
         self.assertIn('data-avito-commission-column hidden>Комиссия Avito', create_page.content.decode("utf-8"))

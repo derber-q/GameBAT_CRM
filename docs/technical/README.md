@@ -23,6 +23,9 @@
 Цифровой магазин: [контракт API v2, резервирование, публичные границы и включение](../digital_shop_v2.md),
 [обоснование архитектуры](../decisions/0001-digital-shop-v2.md).
 
+Гибридные закупки: [сопоставление, финансовое покрытие и включение](../digital_purchase_sync.md),
+[ADR-0002](../decisions/0002-hybrid-supplier-purchases.md).
+
 - [Python-модули, функции, методы и вызовы](reference/python.md).
 - [Все собственные модели, поля, choices, связи и ограничения](reference/models.md).
 - [URL, обработчики, декораторы и прямые шаблоны](reference/routes.md).

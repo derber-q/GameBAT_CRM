@@ -82,6 +82,16 @@ class ShopFixture:
 
 
 class CheckoutTests(ShopFixture, TestCase):
+    def test_sold_out_product_with_zero_limit_cannot_be_added_to_cart(self):
+        self.product.availability='no'
+        self.product.quantity_limits={'min_quantity':1,'max_quantity':0,'quantity_step':1}
+        self.product.save()
+        cart=services.open_cart(self.access)
+        with self.assertRaises(ValidationError):
+            services.add(self.access,cart.pk,cart.revision,self.product.pk)
+        self.assertFalse(cart.lines.exists())
+        self.assertFalse(PurchaseIntent.objects.exists())
+
     def test_checkout_error_is_visible_even_if_callback_has_expired(self):
         from .models import ChatEvent
         from .telegram import process_one

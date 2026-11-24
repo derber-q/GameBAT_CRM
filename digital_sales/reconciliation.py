@@ -68,10 +68,12 @@ def _unaccounted_topup(observation, *, ignore_later_receipts=False):
     accounted = SupplierPurchase.objects.filter(order__supplier=observation.supplier,
         superseded_by__isnull=True, occurred_at__lte=observation.message.occurred_at).aggregate(
             value=Sum('amount'))['value'] or Decimal(0)
-    incomplete = DigitalOrder.objects.filter(supplier=observation.supplier,
+    incomplete_orders = DigitalOrder.objects.filter(supplier=observation.supplier,
         ignored_at__isnull=True,
         messages__kind='checklist', messages__occurred_at__lte=observation.message.occurred_at).filter(
-            Q(purchase__isnull=True) | Q(purchase__superseded_by__isnull=False)).exclude(state=DigitalOrder.State.CANCELLED).exists()
+            Q(purchase__isnull=True) | Q(purchase__superseded_by__isnull=False)).exclude(state=DigitalOrder.State.CANCELLED).distinct()
+    from .api_import import accounted_cost
+    incomplete=any(accounted_cost(order)!=order.cost for order in incomplete_orders)
     if incomplete or accounted != purchases:
         raise ValidationError('Не все предшествующие закупки сверены или их состав изменён. Сначала проверьте заказы в CRM.')
     credited_since = credit_total(observation.supplier) - credits
@@ -164,24 +166,41 @@ def apply_topup(*, actor, observation_id, displayed_amount):
 
 
 def card(observation):
+    from .presentation import balance_amount
     receipt = receipt_details(observation)
     text = ((f'💳 Пополнение баланса поставщика: {observation.supplier.name}\n' if receipt else
              f'Сверка баланса поставщика: {observation.supplier.name}\n') +
-            f'Сообщено: {observation.balance:.2f} ₽\n')
+            f'Сообщено:\n{balance_amount(observation.balance)}\n')
     if receipt and receipt.get('topup_amount'):
         text += f'Сумма пополнения: +{money(receipt["topup_amount"]):.2f} ₽\n'
     if observation.expected is not None and observation.difference is not None:
-        text += f'По учёту на момент сообщения: {observation.expected:.2f} ₽\nРазница: {observation.difference:+.2f} ₽\n'
+        text += f'По учёту на момент сообщения:\n{balance_amount(observation.expected)}\nРазница:\n{balance_amount(observation.difference)}\n'
     if observation.topup_movement_id:
         return {'text': text + f'✅ Поступление выполнено: +{observation.topup_movement.delta:.2f} ₽.'}
+    if observation.resolved_at:
+        return {'text': text + 'Сверка завершена: ' + observation.resolution}
     try:
         amount = remaining_topup(observation)
     except ValidationError as exc:
-        return {'text': text + '\n' + '; '.join(exc.messages)}
+        text += '\nЗачисление недоступно: ' + '; '.join(exc.messages)
+        if receipt:
+            if observation.credits_snapshot is not None:
+                credited=credit_total(observation.supplier)-observation.credits_snapshot
+                if credited:
+                    text += '\nПосле этого сообщения в CRM внесены пополнения/корректировки:\n' + balance_amount(credited)
+            return {'text': text,'reply_markup': {'inline_keyboard': [[{
+                'text': 'Проверить пополнение','callback_data': f'dbalcheck:{observation.pk}'}]]}}
+        return {'text': text}
     return {'text': text + f'Неучтённое поступление: +{amount:.2f} ₽\nУчитывается наш баланс у поставщика.',
             'reply_markup': {'inline_keyboard': [[{
-                'text': f'Подтвердить пополнение +{amount:.2f} ₽' if receipt else f'Выполнить поступление +{amount:.2f} ₽',
+                'text': f'Пополнить баланс +{amount:.2f} ₽' if receipt else f'Выполнить поступление +{amount:.2f} ₽',
                 'callback_data': f'dbal:{observation.pk}:{int(amount * 100)}'}]]}}
+
+
+def has_topup_button(payload):
+    """Кнопка проверки не означает разрешения повторно зачислить деньги."""
+    return any(button.get('callback_data','').startswith('dbal:')
+        for row in payload.get('reply_markup',{}).get('inline_keyboard',[]) for button in row)
 
 
 def enqueue_observation(observation, *, event='received'):
@@ -214,7 +233,7 @@ def remind_pending_topups(*, bot_id, chat_id, update_id):
         if not receipt or not receipt.get('topup_amount') or not standalone(observation):
             continue
         # Старые версии квитанции и уже учтённые суммы не возвращают кнопку.
-        if not card(observation).get('reply_markup'):
+        if not has_topup_button(card(observation)):
             continue
         key = f'balance:{observation.pk}:reminder:{update_id}'
         for older in Notification.objects.filter(access=access, observation=observation, state='queued',
@@ -229,12 +248,17 @@ def remind_pending_topups(*, bot_id, chat_id, update_id):
 
 def handle(access, user, callback):
     data = callback.get('data') if callback else None
-    if not isinstance(data, str) or not data.startswith('dbal:'):
+    if not isinstance(data, str) or not data.startswith(('dbal:','dbalcheck:')):
         return None
     observation = None
     try:
         require(user, 'digital_sales.telegram_digital_sales', 'digital_sales.view_digital_reconciliation')
         parts = data.split(':')
+        if parts[0]=='dbalcheck':
+            if len(parts)!=2:
+                raise ValidationError('Откройте актуальное уведомление о пополнении.')
+            observation=BalanceObservation.objects.select_related('message','supplier','topup_movement').get(pk=record_id(parts[1]))
+            return card(observation)
         if len(parts) != 3:
             raise ValidationError('Откройте актуальное уведомление о балансе.')
         observation = BalanceObservation.objects.select_related('message', 'supplier').get(pk=record_id(parts[1]))

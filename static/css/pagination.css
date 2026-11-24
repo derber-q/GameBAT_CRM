@@ -1,0 +1,4 @@
+.page-navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .65rem; margin: .8rem 0; padding: .6rem 0; }
+.page-navigation-jump, .page-navigation-jump label { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin: 0; }
+.page-navigation-jump input[type="number"] { width: 5.5rem; min-width: 0; padding: .45rem; }
+@media (max-width: 560px) { .page-navigation { justify-content: flex-start; } }

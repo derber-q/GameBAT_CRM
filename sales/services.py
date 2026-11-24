@@ -18,7 +18,7 @@ from warehouse.models import CDWarehouseStock, TechWarehouseStock, Warehouse
 from warehouse.services import normalise_product_lines
 from warehouse.storage_services import clear_storage_locations_if_zero
 from warehouse.valuation import warehouse_owned_quantity, weighted_warehouse_cost
-from .commissions import calculate_avito_commission
+from .commissions import calculate_avito_commission, calculate_avito_commissions
 from .models import Sale, SaleCDItem, SaleTechItem, SaleCustomItem
 from partners.customers import resolve_customer
 from .partner_payments import money, payment_values, record_settlement, reverse_settlement, resolve_payment_partner
@@ -308,6 +308,13 @@ def _commission_audit_snapshot(sale):
     return ",".join(rows) or "none"
 
 
+def _set_extra_commissions(rows, extra_amount):
+    enabled_rows = [row for row in rows if row.avito_commission_enabled]
+    amounts = calculate_avito_commissions((row.line_total for row in enabled_rows), extra_amount=extra_amount)
+    for row, amount in zip(enabled_rows, amounts):
+        row.avito_commission_amount = amount
+
+
 @retry_database_lock
 def create_sale(
     *, actor, warehouse_id, price_type, sale_type, payment_method, lines,
@@ -548,9 +555,7 @@ def _create_sale(
             cd_items.append(SaleCDItem(cd=product, **values))
         else:
             tech_items.append(SaleTechItem(tech=product, **values))
-    SaleCDItem.objects.bulk_create(cd_items)
-    SaleTechItem.objects.bulk_create(tech_items)
-    SaleCustomItem.objects.bulk_create([
+    custom_items = [
         SaleCustomItem(
             sale=sale, system_product_id=line["system_kind"], quantity=line["quantity"], unit_price=line["unit_price"],
             unit_discount=line["unit_discount"], line_total=line["line_total"],
@@ -559,7 +564,12 @@ def _create_sale(
             unit_cost_snapshot=line["unit_cost"],
             product_name_snapshot=line["name"], article_snapshot="",
         ) for line in custom_prepared
-    ])
+    ]
+    if sale.sale_type == Sale.SaleType.AVITO and sale.extra_cash_amount:
+        _set_extra_commissions(cd_items + tech_items + custom_items, sale.extra_cash_amount)
+    SaleCDItem.objects.bulk_create(cd_items)
+    SaleTechItem.objects.bulk_create(tech_items)
+    SaleCustomItem.objects.bulk_create(custom_items)
     if consignment_lines:
         from consignment.services import consume_consignment_sale_lines
         consume_consignment_sale_lines(actor=actor, sale=sale, lines=consignment_lines)
@@ -680,6 +690,11 @@ def mark_sale_paid(*, actor, sale_id, cash_received_amount=None, settlement_conf
         sale.cash_received_amount, sale.extra_cash_amount, sale.debt_repayment_amount, sale.debt_offset_amount, sale.debt_advance_amount = payment_values(
             actor=actor, sale_type=sale.sale_type, partner=sale.partner, total=sale.total_amount,
             received=cash_received_amount, note=sale.note, confirmation=settlement_confirmation, sale_id=sale.pk)
+    if sale.sale_type == Sale.SaleType.AVITO and sale.extra_cash_amount:
+        rows = list(sale.cd_items.all()) + list(sale.tech_items.all()) + list(sale.custom_items.all())
+        _set_extra_commissions(rows, sale.extra_cash_amount)
+        for row in rows:
+            row.save(update_fields=['avito_commission_amount'])
     record_settlement(sale=sale, actor=actor)
     if sale.is_cash_payment and sale.operation_kind != Sale.OperationKind.EXPENSE:
         if sale.cash_received_amount < sale.procurement_prepaid_amount:
@@ -716,6 +731,33 @@ def update_sale_note(*, actor, sale_id, note):
         "Примечание продажи изменено: user_id=%s sale_id=%s old_length=%s new_length=%s",
         actor.pk, sale.pk, len(old_note), len(sale.note),
     )
+    return sale
+
+
+@retry_database_lock
+@transaction.atomic
+def change_sale_customer(*, actor, sale_id, partner_id):
+    """Меняет заказчика неоплаченной складской оптовой продажи без пересборки строк."""
+    if not actor or not actor.is_active or not actor.has_perm('sales.edit_unpaid_postpay_sale'):
+        raise PermissionDenied('Нет права редактирования неоплаченной постоплаты.')
+    sale = Sale.objects.select_for_update().get(pk=sale_id)
+    if (sale.sale_type != Sale.SaleType.WHOLESALE or not sale.is_postpayment or sale.is_cancelled
+            or sale.payment_status != Sale.PaymentStatus.UNPAID or sale.order_status == Sale.OrderStatus.DELIVERED
+            or sale.operation_kind != Sale.OperationKind.NORMAL or sale.direct_delivery
+            or sale.consignment_report_id or sale.consignment_items.exists()):
+        raise ValidationError('Заказчик отдельно меняется только у неоплаченной складской оптовой продажи до доставки.')
+    if (any((sale.debt_charge_amount, sale.debt_repayment_amount, sale.debt_advance_amount,
+             sale.debt_offset_amount, sale.prepayment_used_amount, sale.procurement_prepaid_amount))
+            or sale.creditor_movements.exists() or sale.prepayment_movements.exists()):
+        raise ValidationError('У продажи уже есть расчёты с партнёром. Нужна отдельная проверка проводок.')
+    partner, name = resolve_customer(partner_id=partner_id, required=True)
+    old_partner_id = sale.partner_id
+    if old_partner_id == partner.pk and sale.partner_name_snapshot == name:
+        return sale
+    sale.partner, sale.partner_name_snapshot = partner, name
+    sale.save(update_fields=['partner', 'partner_name_snapshot', 'updated_at'])
+    logger.info('Заказчик продажи изменён: user_id=%s sale_id=%s old_partner_id=%s partner_id=%s',
+                actor.pk, sale.pk, old_partner_id, partner.pk)
     return sale
 
 

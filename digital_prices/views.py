@@ -17,6 +17,9 @@ from .services import edit_product, enqueue_sync, save_configuration
 from .bundles import generate_bundle
 from .catalog import catalog_slides, product_data, manual_data
 from .buyer_pricing import selected_buyer, edit_buyer_markup
+from .profiles import is_retail_profile,RETAIL_PROFILE
+from .forms import RetailPricingForm
+from .models import RetailPricingSettings
 
 ERRORS = {'authentication': 'Проверьте ключ и доступ к каталогу', 'network': 'Нет соединения с поставщиком',
     'network_timeout': 'Поставщик не успел ответить. Сохранены прежние цены; обновление повторяется с увеличенным ожиданием.',
@@ -54,6 +57,7 @@ def catalog(request):
         return HttpResponse('; '.join(exc.messages), status=400)
     from digital_sales.models import Buyer
     content = catalog_slides(user=request.user, params=request.GET, buyer=buyer)
+    retail_settings=RetailPricingSettings.objects.filter(pk=1).first() if is_retail_profile(buyer) else None
     config = Integration.objects.filter(pk=1).values('enabled','last_success_at','next_at','error_category',
         'manual_sheet_enabled','manual_sheet_url','manual_sheet_last_success_at','manual_sheet_error_category').first()
     if config and config['error_category']:
@@ -70,9 +74,28 @@ def catalog(request):
         'price_dispatches': BuyerPriceDispatch.objects.select_related('buyer', 'sync_job').annotate(
             pinned_pages=Count('deliveries', filter=Q(deliveries__state='pinned'))).order_by('-pk')[:8],
         'selected_buyer': buyer, 'buyers': Buyer.objects.order_by('name', 'pk'),
+        'retail_profile':is_retail_profile(buyer),
+        'retail_form':RetailPricingForm(initial={'revision':retail_settings.revision if retail_settings else 0,
+            'new_account_fee':retail_settings.new_account_fee if retail_settings else None}),
         'availability_choices': Product.Availability.choices, 'config': config,
         'jobs': jobs, 'catalog_revision': CatalogState.objects.get(pk=1).revision,
         'manual_url': reverse('pricing:digital_prices:manual') if request.user.has_perm('digital_prices.edit_manual_prices') else ''})
+
+
+@require_POST
+@permission_required_all('digital_prices.edit_markup','digital_prices.view_cost')
+def retail_terms(request):
+    from .buyer_pricing import edit_retail_terms
+    form=RetailPricingForm(request.POST)
+    try:
+        if form.is_valid():
+            edit_retail_terms(actor=request.user,**form.cleaned_data)
+            messages.success(request,'Розничная доплата за новый аккаунт сохранена.')
+        else:
+            messages.error(request,'Проверьте розничную доплату: нужна неотрицательная сумма до копейки.')
+    except ValidationError as exc:
+        messages.error(request,'; '.join(exc.messages))
+    return redirect(reverse('pricing:digital_prices:catalog')+'?buyer=retail')
 
 
 @never_cache
@@ -213,6 +236,7 @@ def generate(request):
 def preview(request, pk):
     bundle = get_object_or_404(PriceBundle, pk=pk)
     return render(request, 'digital_prices/preview.html', {'bundle': bundle,
+        'profile_key':bundle.buyer_id or ('retail' if bundle.buyer_name_snapshot==RETAIL_PROFILE.name else ''),
         'pages': bundle.pages.only('pk', 'index', 'filename')})
 
 

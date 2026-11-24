@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load pagination_ui %}
 {% load static %}
 {% block body_class %}responsive-crm-page{% endblock %}
 {% block title %}Статистика · ReSOURCE{% endblock %}
@@ -87,7 +88,8 @@
 
   {% include 'sales/_partner_operations.html' %}
   <section class="panel stats-section stats-sales-section"><div class="section-heading stats-sales-heading"><div><h2>Продажи</h2><p class="muted">Отметьте продажи для отбора в отчёт. Кнопка «Состав» раскрывает расчёт по каждой позиции.</p></div><span class="count">{{ report.sales|length }}</span></div>
-    <div class="stats-sales-list">
+    {% page_navigation sale_page parameter='page' label='Страницы продаж' %}
+<div class="stats-sales-list">
       {% for row in sale_page %}
         <article class="stats-sale-card">
           <div class="stats-sale-head">
@@ -142,11 +144,12 @@
         </article>
       {% empty %}<p class="muted">Завершённых продаж по этим фильтрам нет.</p>{% endfor %}
     </div>
-    {% if sale_page.paginator.num_pages > 1 %}<nav class="stats-pages" aria-label="Страницы продаж">{% if sale_page.has_previous %}<a href="?{{ filter_query }}&page={{ sale_page.previous_page_number }}">← Предыдущая</a>{% endif %}<span>{{ sale_page.number }} / {{ sale_page.paginator.num_pages }}</span>{% if sale_page.has_next %}<a href="?{{ filter_query }}&page={{ sale_page.next_page_number }}">Следующая →</a>{% endif %}</nav>{% endif %}
+    {% page_navigation sale_page parameter='page' label='Страницы продаж' %}
   </section>
 
-  <section class="panel stats-section"><div class="section-heading"><div><h2>Статистика по товарам</h2><p class="muted">Доля в прибыли рассчитана только по прибыли позиций, без распределения переплат.</p></div><span class="count">{{ report.products|length }} поз.</span></div><div class="table-scroll"><table><thead><tr><th>Тип / ID</th><th>Артикул / товар</th><th>Категория</th><th>Количество</th><th>Продаж / расходов</th><th>Выручка</th><th>Комиссия Avito</th><th>Себестоимость</th><th>Прибыль</th><th>Маржа %</th><th>Наценка %</th><th>Средняя цена / ед.</th><th>Доля в прибыли товаров %</th></tr></thead><tbody>{% for row in product_page %}<tr><td>{% if row.kind == "digital_product" or row.kind == "expense" %}{{ row.category }}{% else %}{{ row.kind|upper }} #{{ row.product_id }}{% endif %}</td><td>{{ row.sku }}<br><b>{{ row.name }}</b></td><td>{{ row.category }}</td><td>{{ row.units }}</td><td>{{ row.sales_count }}</td><td>{{ row.revenue|floatformat:2 }}</td><td>{{ row.commission|floatformat:2 }}</td><td>{% if row.cost is None %}—{% else %}{{ row.cost|floatformat:2 }}{% endif %}</td><td class="{% if row.profit < 0 %}stats-negative{% endif %}">{% if row.profit is None %}—{% else %}{{ row.profit|floatformat:2 }}{% endif %}</td><td>{{ row.margin|default_if_none:"—" }}</td><td>{{ row.markup|default_if_none:"—" }}</td><td>{{ row.average_unit_price|floatformat:2 }}</td><td>{{ row.profit_share|default_if_none:"—" }}</td></tr>{% empty %}<tr><td colspan="13">Нет товаров.</td></tr>{% endfor %}</tbody></table></div>
-    {% if product_page.paginator.num_pages > 1 %}<nav class="stats-pages" aria-label="Страницы товаров">{% if product_page.has_previous %}<a href="?{{ filter_query }}&product_page={{ product_page.previous_page_number }}">← Предыдущая</a>{% endif %}<span>{{ product_page.number }} / {{ product_page.paginator.num_pages }}</span>{% if product_page.has_next %}<a href="?{{ filter_query }}&product_page={{ product_page.next_page_number }}">Следующая →</a>{% endif %}</nav>{% endif %}
+  <section class="panel stats-section"><div class="section-heading"><div><h2>Статистика по товарам</h2><p class="muted">Доля в прибыли рассчитана только по прибыли позиций, без распределения переплат.</p></div><span class="count">{{ report.products|length }} поз.</span></div>{% page_navigation product_page parameter='product_page' label='Страницы товаров' %}
+<div class="table-scroll"><table><thead><tr><th>Тип / ID</th><th>Артикул / товар</th><th>Категория</th><th>Количество</th><th>Продаж / расходов</th><th>Выручка</th><th>Комиссия Avito</th><th>Себестоимость</th><th>Прибыль</th><th>Маржа %</th><th>Наценка %</th><th>Средняя цена / ед.</th><th>Доля в прибыли товаров %</th></tr></thead><tbody>{% for row in product_page %}<tr><td>{% if row.kind == "digital_product" or row.kind == "expense" %}{{ row.category }}{% else %}{{ row.kind|upper }} #{{ row.product_id }}{% endif %}</td><td>{{ row.sku }}<br><b>{{ row.name }}</b></td><td>{{ row.category }}</td><td>{{ row.units }}</td><td>{{ row.sales_count }}</td><td>{{ row.revenue|floatformat:2 }}</td><td>{{ row.commission|floatformat:2 }}</td><td>{% if row.cost is None %}—{% else %}{{ row.cost|floatformat:2 }}{% endif %}</td><td class="{% if row.profit < 0 %}stats-negative{% endif %}">{% if row.profit is None %}—{% else %}{{ row.profit|floatformat:2 }}{% endif %}</td><td>{{ row.margin|default_if_none:"—" }}</td><td>{{ row.markup|default_if_none:"—" }}</td><td>{{ row.average_unit_price|floatformat:2 }}</td><td>{{ row.profit_share|default_if_none:"—" }}</td></tr>{% empty %}<tr><td colspan="13">Нет товаров.</td></tr>{% endfor %}</tbody></table></div>
+    {% page_navigation product_page parameter='product_page' label='Страницы товаров' %}
   </section>
 {% endif %}
 {% endblock %}
