@@ -188,7 +188,7 @@ class ProductCardPermissionTests(NomenclatureDataMixin, TestCase):
         self.assertTrue(response.context["form"].fields["sku"].disabled)
         self.assertContains(response, "Средняя себестоимость")
         html = response.content.decode()
-        self.assertLess(html.index("Системная информация"), html.index("Сохранить изменения"))
+        self.assertLess(html.index("Склад и остатки"), html.index("Сохранить изменения"))
 
     def test_tech_detail_opens_and_shows_actual_product_data(self):
         response = self.client.get(reverse("nomenclature:tech_detail", args=(self.tech.pk,)))

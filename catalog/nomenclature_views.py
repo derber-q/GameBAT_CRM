@@ -200,6 +200,7 @@ def product_create(request):
         "product_kind_label": "CD" if product_kind == "cd" else "Tech" if product_kind == "tech" else "",
         "form": form,
         "barcode_formset": barcodes,
+        "form_sections": _form_sections(form, product_kind) if form else [],
         "can_add_cd": permissions["cd"],
         "can_add_tech": permissions["tech"],
     })
@@ -232,6 +233,8 @@ def _stock_context(product):
 
 
 def _form_sections(form, product_kind):
+    def fields(names):
+        return [form[name] for name in names if name in form.fields]
     if product_kind == "cd":
         main_fields = ("platform", "game_series", "name")
         identifier_fields = ("sku", "cusa_ppsa_code")
@@ -239,27 +242,28 @@ def _form_sections(form, product_kind):
         main_fields = ("brand", "product_type", "name")
         identifier_fields = ("sku",)
     return [
-        {"title": "Основная информация", "fields": [form[name] for name in main_fields]},
-        {"title": "Идентификаторы", "fields": [form[name] for name in identifier_fields]},
-        {"title": "Габариты для маркетплейсов", "fields": [form[name] for name in ("length_cm", "width_cm", "height_cm", "weight_grams")]},
-        {"title": "Описание и комментарий", "fields": [form[name] for name in ("description", "comment")]},
+        {"title": "Основная информация", "fields": fields(main_fields)},
+        {"title": "Идентификаторы", "fields": fields(identifier_fields)},
+        {"title": "Упаковка и логистика", "layout": "dimensions", "fields": fields(("length_cm", "width_cm", "height_cm", "weight_grams"))},
+        {"title": "Описание и комментарий", "fields": fields(("description", "comment"))},
         {
-            "title": "Коммерческая информация",
-            "fields": [form[name] for name in (
-                "cost",
-                "avito_price", "avito_markup_from_wholesale",
-                "yandex_market_price", "yandex_markup_from_wholesale", "wholesale_price", "hide_from_wholesale_price",
-                "yandex_desired_profit", "yandex_pricing_integration", "yandex_pricing_category",
-            )],
+            "title": "Цены и наценки",
+            "fields": fields(("cost", "wholesale_price", "avito_price", "avito_markup_from_wholesale",
+                "yandex_market_price", "yandex_markup_from_wholesale")),
         },
         {
-            "title": "Прайсы поставщиков",
-            "fields": [form["exclude_from_supplier_template"]],
+            "title": "Расчёт FBS",
+            "fields": fields(("yandex_desired_profit", "yandex_pricing_integration", "yandex_pricing_category",
+            )),
+        },
+        {
+            "title": "Закупки и видимость в прайсах",
+            "fields": fields(("exclude_from_supplier_template", "hide_from_wholesale_price")),
         },
     ]
 
 
-def _render_detail(request, *, product, product_kind, form, barcodes=None):
+def _render_detail(request, *, product, product_kind, form, barcodes=None, yandex_override=None, avito_override=None, response_status=200):
     from integrations.views import product_avito_context
     from yandex_market.models import Integration
 
@@ -313,7 +317,18 @@ def _render_detail(request, *, product, product_kind, form, barcodes=None):
         ),
         **(product_avito_context(product, product_kind, request.user) if not product.is_archived else {}),
     }
-    return render(request, "nomenclature/detail.html", context)
+    from yandex_market.draft_views import product_draft_contexts
+    context["yandex_editors"] = product_draft_contexts(product, request.user)
+    for index, editor in enumerate(context["yandex_editors"]):
+        if yandex_override and editor["integration"].pk == yandex_override["integration"].pk:
+            context["yandex_editors"][index] = yandex_override
+        elif request.GET.get("ym_open") == str(editor["integration"].pk):
+            editor["opened"] = True
+    context["yandex_opened"] = any(editor["opened"] for editor in context["yandex_editors"])
+    context["avito_opened"] = request.GET.get("avito_open") == "1"
+    if avito_override:
+        context.update(avito_override)
+    return render(request, "nomenclature/detail.html", context, status=response_status)
 
 
 def _product_detail(request, *, product_kind, product_id):
@@ -348,8 +363,8 @@ def _product_detail(request, *, product_kind, product_id):
                 product.pk,
             )
             product = model.objects.select_related(*related_fields).get(pk=product.pk)
-            form = form_class(instance=product, user=request.user)
-            barcodes = barcode_formset(product=product)
+            form = form_class(request.POST, instance=product, user=request.user)
+            barcodes = barcode_formset(data=request.POST if can_change_barcode and "barcodes-TOTAL_FORMS" in request.POST else None, product=product)
             form.add_error(None, "Изменения не сохранены. Повторите попытку.")
         else:
             product, form = result.product, result.form

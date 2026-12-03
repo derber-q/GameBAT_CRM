@@ -90,12 +90,35 @@ def profile_compatible(request,order):
     return order.buyer_id==request.buyer_id and order.is_retail==request.is_retail
 
 
+def _processing_actor(request,actor=None):
+    """Автоматическая отправка не приписывает сотруднику ручное одобрение.
+
+    Для выбора покупателя/цены всё равно нужны действующие права прежних
+    сервисов. Используем актуальную привязку CRM-бота, а не системного superuser.
+    """
+    from .services import require
+    actor=actor or request.approved_by
+    if actor is None:
+        sent=request.deliveries.filter(kind='supplier_order').first()
+        if sent and decrypt(sent.encrypted_payload).get(service.AUTOMATIC_SEND_KEY) is True:
+            from telegram_bots.models import StaffBotAccess
+            accesses=StaffBotAccess.objects.filter(allowed=True,revoked_at__isnull=True,
+                telegram_user_id__isnull=False).order_by('pk')
+            for access in accesses:
+                try:
+                    _,actor=service.staff_access(access.telegram_user_id,secrets=True)
+                    break
+                except PermissionDenied:
+                    continue
+    return require(actor,*service.PERMISSIONS)
+
+
 def refresh(request,*,actor=None):
     order=DigitalOrder.objects.select_for_update().get(pk=request.digital_order_id)
     if request.state=='completed' or order.sale_id: return request
     if not profile_compatible(request,order):
         raise ValidationError('Заказ поставщика уже назначен другому покупателю.')
-    actor=actor or request.approved_by
+    actor=_processing_actor(request,actor)
     from .services import select_buyer
     order=select_buyer(actor=actor,order_id=order.pk,revision=order.revision,buyer_id=request.buyer_id,is_retail=request.is_retail)
     if request.is_retail and request.final_price is not None and order.price_source!='manual':
@@ -125,8 +148,7 @@ def attach(request,order,*,method,actor=None):
     if request.digital_order_id not in (None,order.pk): raise ValidationError('Заявка уже связана с другим заказом.')
     if not profile_compatible(request,order):
         raise ValidationError('Заказ поставщика уже назначен другому покупателю.')
-    from .services import require
-    actor=require(actor or request.approved_by,*service.PERMISSIONS)
+    actor=_processing_actor(request,actor)
     if (order.supplier_id!=request.supplier_id or order.source=='api_v2' or order.sale_id or order.processing_stopped
             or CustomerRequest.objects.filter(digital_order=order).exclude(pk=request.pk).exists()):
         raise ValidationError('Этот заказ поставщика нельзя назначить заявке.')

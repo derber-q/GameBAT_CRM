@@ -112,6 +112,7 @@ def create_customer_procurement_order(*, actor, price_list_id, recipient, commen
         recipient = "На склад"
     if not recipient:
         raise ValidationError("Получатель обязателен.")
+    lines = list(lines)
     prepared = _normalise_lines(lines)
     _validate_stock_quantities(purpose, prepared.values())
     try:
@@ -122,12 +123,17 @@ def create_customer_procurement_order(*, actor, price_list_id, recipient, commen
         item.pk: item
         for item in ProcurementPriceListItem.objects.select_for_update().select_related(
             "cd", "tech", "selected_supplier"
-        ).filter(price_list=price_list, pk__in=prepared)
+        ).prefetch_related('supplier_offers__supplier', 'supplier_price_overrides').filter(price_list=price_list, pk__in=prepared)
     }
     if set(source_items) != set(prepared):
         raise ValidationError("Одна из позиций отсутствует в исходном закупочном прайсе.")
     if any(item.product.is_archived for item in source_items.values()):
         raise ValidationError("Удалённый товар нельзя включить в новый заказ.")
+    if any(any(key.startswith('stock_') for key in line) for line in lines):
+        if purpose != CustomerProcurementOrder.Purpose.STOCK:
+            raise ValidationError('Выбор закупочной цены разрешён только для заказа на склад.')
+        from .stock_pricing import stock_order_sources
+        source_items = stock_order_sources(actor=actor, price_list=price_list, sources=source_items, lines=lines)
     validate_supplier_assignments((item.product_kind, item.product_id, item.selected_supplier_id, item.product_name_snapshot) for item in source_items.values())
     order = CustomerProcurementOrder.objects.create(
         recipient=recipient, comment=str(comment or "").strip(), price_list=price_list, created_by=actor,

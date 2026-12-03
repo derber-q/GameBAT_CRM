@@ -65,25 +65,43 @@ class RecoveryTests(ShopFixture, TestCase):
         intent = self.claim(self.reserved())
         execution.reconcile(intent, self.response(intent))
         client = Mock()
-        client.message.side_effect = TelegramError('network', uncertain=True)
+        client.call.side_effect = TelegramError('network', uncertain=True)
         execution.publish_result(client)
         self.assertEqual(ResultDelivery.objects.get().state, 'uncertain')
         execution.recover_results()
         execution.publish_result(client)
-        self.assertEqual(client.message.call_count, 1)
+        self.assertEqual(client.call.call_count, 1)
 
     def test_successful_send_remembers_message_id_and_clears_outbox_secret(self):
         intent = self.claim(self.reserved())
         execution.reconcile(intent, self.response(intent))
         client = Mock()
-        client.message.return_value = {'message_id': 777}
+        client.call.return_value = {'message_id': 777}
         execution.publish_result(client)
         row = ResultDelivery.objects.get()
         self.assertEqual(row.message_id, 777)
         self.assertEqual(row.state, 'sent')
         self.assertEqual(row.encrypted_text, '')
+        method, payload = client.call.call_args.args
+        self.assertEqual(method, 'sendMessage')
+        self.assertEqual(payload['entities'][0]['type'], 'pre')
+        self.assertIn('Код: SYNTHETIC-CODE', payload['text'])
         execution.publish_result(client)
-        self.assertEqual(client.message.call_count, 1)
+        self.assertEqual(client.call.call_count, 1)
+
+    def test_legacy_result_queue_with_private_data_is_blocked_before_network(self):
+        from digital_sales.crypto import encrypt
+        intent = self.claim(self.reserved())
+        execution.reconcile(intent, self.response(intent))
+        row = ResultDelivery.objects.get()
+        row.encrypted_text = encrypt({'parts': ['✅ Заказ\nКод: TEST\nПродавец: Private Vendor']})
+        row.save(update_fields=['encrypted_text'])
+        client = Mock()
+        execution.publish_result(client)
+        row.refresh_from_db()
+        self.assertEqual(row.state, 'review')
+        client.call.assert_not_called()
+        client.message.assert_not_called()
 
     def test_changed_binding_blocks_result_delivery(self):
         intent = self.claim(self.reserved())

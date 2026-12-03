@@ -1,5 +1,6 @@
 """Session/CSRF расширения и штатная форма создания продажи."""
 import json
+import hashlib
 import uuid
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction, OperationalError
@@ -42,6 +43,9 @@ def bridge(request):
         if action == 'cancel_sale':
             return JsonResponse({'ok':True, 'order':controls.cancel(data, request.user)})
         if action == 'draft':
+            source=data['order']
+            if source.get('items') is None and isinstance(source.get('titles'),list) and len(source['titles'])>1:
+                raise ValidationError('Обновите расширение Avito до версии 1.7.3: прежняя версия передаёт только превью большого заказа.')
             order = service.prepare_order(data['order'], request.user)
             url = reverse('sales:detail', args=[order.sale_id]) if order.sale_id else reverse('sales:avito_create', args=[order.pk])
             return JsonResponse({'ok':True, 'url':url})
@@ -89,11 +93,14 @@ def create(request, pk):
             with transaction.atomic():
                 order = AvitoBrowserOrder.objects.select_for_update().select_related('sale').get(pk=pk)
                 if not order.sale_id:
+                    lines=_parse_lines(request.POST)
+                    service.validate_sale_composition(order,lines,
+                        confirmed=request.POST.get('avito_composition_confirmed')=='1')
                     order.sale = create_sale(actor=request.user, warehouse_id=form.cleaned_data['warehouse'].pk,
                         sale_type=Sale.SaleType.AVITO, price_type=Sale.PriceType.RETAIL,
                         payment_method=form.cleaned_data['payment_method'], note=form.cleaned_data['note'],
                         cash_received_amount=form.cleaned_data['cash_received_amount'],
-                        lines=_parse_lines(request.POST), creation_key=order.creation_key)
+                        lines=lines, creation_key=order.creation_key)
                     order.save(update_fields=['sale'])
             complete_document_draft(request, 'sale', order.creation_key)
             return _sale_destination(request, order.sale)
@@ -101,8 +108,16 @@ def create(request, pk):
             form.add_error(None, error)
         except OperationalError:
             form.add_error(None, 'База занята. Проверьте созданные продажи перед повтором.')
+    initial_items,unresolved=service.matched_composition(order)
     return render(request, 'sales/create.html', {
         'form':form, 'creation_key':str(order.creation_key), 'avito_order':order,
-        'initial_items':_posted_initial_items(request.POST) if request.method == 'POST' else service.initial_lines(order),
+        'initial_items':_posted_initial_items(request.POST) if request.method == 'POST' else initial_items,
+        'avito_unresolved':unresolved,
+        # Старый локальный черновик из трёх превью не заменяет заново прочитанный состав.
+        'avito_composition_version':hashlib.sha256(json.dumps([order.expected_count,order.items or order.titles],
+            ensure_ascii=False,sort_keys=True).encode()).hexdigest()[:16],
+        'avito_units':sum(item['quantity'] for item in order.items) if order.items else len(order.titles),
+        'avito_incomplete':order.expected_count is not None and order.expected_count != (
+            sum(item['quantity'] for item in order.items) if order.items else len(order.titles)),
         'consignment_options':_consignment_options(), 'can_view_sales':request.user.has_perm('sales.view_sales'),
     })

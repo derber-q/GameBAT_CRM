@@ -220,10 +220,13 @@ def order_preview(request):
     item_ids = [row["price_list_item_id"] for row in draft["lines"]]
     items = {
         item.pk: item
-        for item in ProcurementPriceListItem.objects.select_related("cd__platform", "tech__brand", "tech__product_type").filter(
+        for item in ProcurementPriceListItem.objects.select_related("cd__platform", "tech__brand", "tech__product_type", "selected_supplier", "price_list").prefetch_related('supplier_offers__supplier', 'supplier_price_overrides').filter(
             price_list_id=draft["price_list_id"], pk__in=item_ids
         ) if not item.product.is_archived
     }
+    if from_form and draft.get('purpose') == CustomerProcurementOrder.Purpose.STOCK and items:
+        from .stock_pricing import prepare_stock_supplier_choices, resolve_stock_choice
+        prepare_stock_supplier_choices(items.values(), next(iter(items.values())).price_list)
     preview_rows = []
     for row in draft["lines"]:
         item = items.get(row["price_list_item_id"])
@@ -231,7 +234,14 @@ def order_preview(request):
             messages.error(request, "Выбранная позиция больше недоступна. Проверьте состав заказа заново.")
             request.session.pop(DRAFT_SESSION_KEY, None)
             return redirect(back_url)
-        preview_rows.append({"item": item, **row})
+        preview = {"item": item, **row}
+        if from_form and draft.get('purpose') == CustomerProcurementOrder.Purpose.STOCK:
+            try:
+                preview['stock_choice'] = resolve_stock_choice(item, item.price_list, row)
+            except ValidationError as exc:
+                messages.error(request, ' '.join(exc.messages))
+                return redirect(back_url)
+        preview_rows.append(preview)
     if request.method == "POST":
         try:
             if target_trip:

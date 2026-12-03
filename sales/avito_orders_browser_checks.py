@@ -69,6 +69,100 @@ QR_MATRIX = '''111111101111101111111
 
 @override_settings(LABEL_PRINT_BACKEND='agent')
 class AvitoOrdersBrowserChecks(StaticLiveServerTestCase):
+    def test_large_orders_read_detail_instead_of_three_previews(self):
+        owner=User.objects.create_superuser('multi-avito-browser')
+        self.client.force_login(owner)
+        platform=Platform.objects.create(name='Test multi')
+        extension=Path(settings.BASE_DIR)/'browser_extensions/avito_check'
+        details={}
+        for count in (1,2,3,5,9):
+            products=[]
+            for n in range(count):
+                game=CD.objects.create(name=f'Order {count} game {n}',platform=platform,avito_price=100)
+                profile=AvitoProductProfile.objects.create(cd=game)
+                listing=AvitoRemoteListing.objects.create(avito_item_id=count*10000+n,title=f'Listing {count}-{n}')
+                AvitoListingConnection.objects.create(profile=profile,remote_listing=listing)
+                # Avito может переименовать объявление: связь сохраняется по ID.
+                if count==9:
+                    # Текущая страница Avito: фото без alt, часть названий без ссылок,
+                    # количество записано как «1 × 100 ₽». Все девять товаров видны.
+                    title=f'Listing {count}-{n}'
+                    name=f'<a href="/test/game_{listing.avito_item_id}">{title}</a>' if n==0 else f'<span>{title}</span>'
+                    if n==1:name='<span>Listing <b>9</b>-1</span>'
+                    products.append(f'<article style="display:flex"><img src="data:image/png;base64,AA=="><div>{name}<p><span>1</span> × <span>100 ₽</span></p></div><button>Чат</button></article>')
+                else:
+                    products.append(f'<article><a href="/test/game_{listing.avito_item_id}"><img alt="Renamed {count}-{n}"></a><span>1 шт.</span></article>')
+            details['7000000000000000'+str(count)]='<html><meta charset="utf-8"><main><h2>Заказ</h2>'+''.join(products)+f'<h3>Стоимость</h3><p>{count} товаров</p></main></html>'
+        with ThreadPoolExecutor(max_workers=1) as pool, TemporaryDirectory(ignore_cleanup_errors=True) as folder, sync_playwright() as pw:
+            run=lambda f:pool.submit(database_call,f).result()
+            context=pw.chromium.launch_persistent_context(folder,channel='chromium',headless=True,
+                args=[f'--disable-extensions-except={extension}',f'--load-extension={extension}',
+                      '--host-resolver-rules=MAP www.avito.ru 127.0.0.1, MAP m.avito.ru 127.0.0.1, MAP avito.ru 127.0.0.1'])
+            context.add_cookies([{'name':settings.SESSION_COOKIE_NAME,'value':self.client.cookies[settings.SESSION_COOKIE_NAME].value,'url':self.live_server_url}])
+            context.route('**/*',lambda route:route.continue_() if route.request.url.startswith(self.live_server_url+'/') else route.abort())
+            current=[5]
+            requested=[]
+            def avito(route):
+                key=route.request.url.split('?')[0].rstrip('/').split('/')[-1]
+                requested.append(key)
+                if key in details:
+                    route.fulfill(content_type='text/html',body=details[key])
+                else:
+                    count=current[0]
+                    preview=LIST.replace('100 ₽',f'100 ₽ · {count} товаров').replace('70000000000000001','7000000000000000'+str(count))
+                    images=''.join(f'<img alt="Listing {count}-{n}">' for n in range(min(count,3)))
+                    preview=re.sub(r'(<div data-marker="images-row">).*?(</div>)',lambda m:m[1]+images+m[2],preview,flags=re.S)
+                    route.fulfill(content_type='text/html',body=preview)
+            context.route('https://www.avito.ru/**',avito)
+            context.route('**/crm/api/exchange-rates/',lambda route:route.fulfill(json={'rates':{},'available':False}))
+            probe=context.new_page();probe.goto('https://www.avito.ru/orders/70000000000000005')
+            probe.add_script_tag(path=str(extension/'order-products.js'))
+            self.assertTrue(probe.evaluate("ResourceAvitoOrderProducts.read('70000000000000005',5).ok"),probe.content())
+            self.assertFalse(probe.evaluate("ResourceAvitoOrderProducts.read('70000000000000005',9).ok"))
+            # Две ссылки на одно объявление (фото и название) не удваивают количество.
+            probe.evaluate('''()=>{document.body.innerHTML='<main><article><a href="/test/game_50000"><img alt="Game"></a><a href="/test/game_50000">Game</a><span>3 шт.</span></article></main>';}''')
+            result=probe.evaluate("ResourceAvitoOrderProducts.read('70000000000000005',3)")
+            self.assertTrue(result['ok'],result)
+            self.assertEqual(len(result['items']),1)
+            self.assertEqual(result['items'][0]['quantity'],3)
+            self.assertFalse(probe.evaluate("ResourceAvitoOrderProducts.read('70000000000000005',null).ok"))
+            probe.goto('https://www.avito.ru/orders/70000000000000009')
+            probe.add_script_tag(path=str(extension/'order-products.js'))
+            parsed=probe.evaluate('ResourceAvitoOrderProducts.visibleComposition(document.body.innerText)')
+            self.assertEqual(len(parsed),9,probe.locator('body').inner_text())
+            rows=probe.evaluate('ResourceAvitoOrderProducts.rowComposition()')
+            self.assertEqual([row['title'] for row in rows],[f'Listing 9-{n}' for n in range(9)])
+            # Строки читаются независимо от наличия текстовой границы «Стоимость».
+            probe.locator('h3').evaluate("node=>node.textContent='Итого'")
+            self.assertEqual(probe.evaluate("ResourceAvitoOrderProducts.read('70000000000000009',9).items.length"),9)
+            probe.close()
+            crm=context.new_page();crm.goto(self.live_server_url+'/crm/sales/avito-extension/')
+            page=context.new_page()
+            for count in (1,2,3,5,9):
+                current[0]=count
+                page.goto('https://www.avito.ru/orders')
+                page.locator('resource-avito-order').get_by_text('Создать продажу',exact=True).click()
+                form=None
+                loaded=[]
+                for attempt in range(150):
+                    candidates=[p for p in context.pages if '/avito-orders/' in p.url and p.url.startswith(self.live_server_url)]
+                    if candidates:
+                        form=candidates[0];break
+                    if attempt==15:
+                        loaded=[(p.url,p.locator('main img').count(),p.title()) for p in context.pages if p.url.startswith('https://www.avito.ru/orders/')]
+                    page.wait_for_timeout(200)
+                self.assertIsNotNone(form,str((loaded,requested,[p.url for p in context.pages],page.locator('resource-avito-order small').all_text_contents())))
+                form.wait_for_url('**/crm/sales/avito-orders/*/create/')
+                expect(form.locator('.stock-lines tr')).to_have_count(count)
+                expect(form.locator('[data-sale-units-total]')).to_have_text(f'{count} шт.')
+                self.assertEqual(run(lambda:len(AvitoBrowserOrder.objects.get(external_id='7000000000000000'+str(count)).items)),count)
+                self.assertEqual(run(lambda:Sale.objects.count()),0)
+                if count<=3:
+                    self.assertNotIn('7000000000000000'+str(count),requested,'Для малого заказа не загружается страница состава')
+                self.assertFalse(any(p.url.startswith('https://www.avito.ru/orders/7') for p in context.pages))
+                form.close()
+            context.close()
+
     def test_5post_svg_qr_uses_rendered_image_and_never_repeats_background_download(self):
         import pymupdf
         owner=User.objects.create_superuser('5post-browser')

@@ -145,7 +145,7 @@ class ScreenNavigationTests(TestCase):
             if data == SUPPLIER_TEMPLATES.code:
                 self.assertIn('Выберите поставщика', reply['text'])
 
-    def test_digital_root_callback_opens_list_and_clears_only_pending_text_input(self):
+    def test_retired_digital_root_does_not_open_orders_or_change_pending_input(self):
         from digital_sales.models import Supplier, DigitalOrder, StaffConversation
         from django.utils import timezone
         from datetime import timedelta
@@ -154,10 +154,10 @@ class ScreenNavigationTests(TestCase):
         StaffConversation.objects.create(access=self.access, order=order, revision=order.revision,
             field='price', expires_at=timezone.now()+timedelta(minutes=10))
         reply = self.press(1, DIGITAL.code)
-        self.assertIn('Цифровые заказы', reply['text'])
-        self.assertIn(f'dg:{order.pk}:{order.revision}:open', str(reply['reply_markup']))
+        self.assertIn('Digital-бот', reply['text'])
+        self.assertNotIn(f'dg:{order.pk}:{order.revision}:open', str(reply['reply_markup']))
         self.assertIn('menu', str(reply['reply_markup']))
-        self.assertFalse(StaffConversation.objects.exists())
+        self.assertTrue(StaffConversation.objects.exists())
         self.assertEqual(DigitalOrder.objects.get(pk=order.pk).state, 'ready')
 
     def test_revoked_access_cannot_open_an_old_button(self):

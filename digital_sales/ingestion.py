@@ -13,6 +13,7 @@ from .crypto import encrypt
 from .models import (DigitalBot, DigitalOrder, Supplier, SupplierMessage, SupplierPurchase,
                      OrderReference, BalanceObservation, BalanceMovement, AuditEvent)
 from .parser import parse, money, looks_like_order
+from .supplier_accounting import credit_total, purchase_total
 
 
 def _issue(order, reason):
@@ -115,8 +116,8 @@ def _pending_checklist_transition(previous, parsed):
 
 
 def expected_balance(supplier):
-    credits = supplier.movements.exclude(kind__in=['sale', 'reversal']).aggregate(value=Sum('delta'))['value'] or Decimal(0)
-    purchases = SupplierPurchase.objects.filter(order__supplier=supplier, superseded_by__isnull=True).aggregate(value=Sum('amount'))['value'] or Decimal(0)
+    credits = credit_total(supplier)
+    purchases = purchase_total(supplier)
     from digital_shop.models import ConfirmedRefund
     refunds = ConfirmedRefund.objects.filter(line__digital_order__supplier=supplier).aggregate(value=Sum('amount'))['value'] or Decimal(0)
     return credits - purchases + refunds
@@ -131,14 +132,14 @@ def _observation(message, parsed, *, late=False):
     previous = supplier.observations.filter(uncertain=False).select_related('message').order_by('-message__occurred_at', '-pk').first()
     uncertain = late or bool(message.forwarded and parsed.get('unverified_forward'))
     if not previous and not supplier.movements.exists() and not uncertain and not parsed.get('topup_receipt'):
-        known_cost = SupplierPurchase.objects.filter(order__supplier=supplier, superseded_by__isnull=True).aggregate(value=Sum('amount'))['value'] or Decimal(0)
+        known_cost = purchase_total(supplier)
         opening = actual + known_cost
         if opening:
             BalanceMovement.objects.create(supplier=supplier, delta=opening, kind='opening',
                                           reason=f'Первый снимок, сообщение {message.pk}')
     expected = None if uncertain else expected_balance(supplier)
-    credits = supplier.movements.exclude(kind__in=['sale', 'reversal']).aggregate(value=Sum('delta'))['value'] or Decimal(0)
-    purchases = SupplierPurchase.objects.filter(order__supplier=supplier, superseded_by__isnull=True).aggregate(value=Sum('amount'))['value'] or Decimal(0)
+    credits = credit_total(supplier)
+    purchases = purchase_total(supplier)
     observation = BalanceObservation.objects.create(supplier=supplier, message=message, balance=actual,
         expected=expected, difference=actual - expected if expected is not None else None, uncertain=uncertain,
         credits_snapshot=credits, purchases_snapshot=purchases)
@@ -147,6 +148,8 @@ def _observation(message, parsed, *, late=False):
     from .reconciliation import standalone, enqueue_observation
     if standalone(observation) and (parsed.get('topup_receipt') or observation.difference or uncertain):
         enqueue_observation(observation)
+    from .supplier_operations import register
+    register(observation)
 
 
 def _order_for(message, parsed):
@@ -440,7 +443,11 @@ def accept_update(update, *, owner=None):
             acknowledge()
             return None
         payload['file'] = {key: file.get(key) for key in ('file_id', 'file_unique_id', 'file_size', 'file_name', 'mime_type')}
-    fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        payload['file_kind'] = 'document' if source.get('document') else 'photo'
+    # Тип вложения — локальная метка, а не изменение оригинала. Прежние
+    # fingerprint сохраняются: повтор старого update не создаёт новую версию.
+    fingerprint = hashlib.sha256(json.dumps({key:value for key,value in payload.items() if key!='file_kind'},
+        sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     duplicate = SupplierMessage.objects.filter(supplier=supplier, chat_id=chat_id, fingerprint=fingerprint).first()
     if duplicate:
         acknowledge()

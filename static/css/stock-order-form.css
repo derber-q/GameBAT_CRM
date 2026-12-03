@@ -4,6 +4,22 @@
 .stock-order-page .section-heading { gap: 16px; }
 .stock-order-page .compact-search { max-width: 100%; }
 .stock-order-page .stock-order-supplier-prices { max-width: 240px; }
+.stock-order-page .stock-order-supplier-prices select { width: 100%; margin-top: 6px; }
+.stock-order-page .procurement-manual-price [data-stock-manual-price] { min-width: 0; width: 110px; padding: 5px; }
+@media (min-width: 601px) {
+  .stock-order-page [data-stock-order-form] table { table-layout: fixed; min-width: 1050px; width: 100%; }
+  .stock-order-page [data-stock-order-form] thead th { white-space: normal; overflow-wrap: anywhere; }
+  .stock-order-page [data-stock-order-form] thead th:nth-child(1) { width: 20%; }
+  .stock-order-page [data-stock-order-form] thead th:nth-child(2) { width: 22%; }
+  .stock-order-page [data-stock-order-form] thead th:nth-child(3) { width: 7%; }
+  .stock-order-page [data-stock-order-form] thead th:nth-child(4) { width: 10%; }
+  .stock-order-page [data-stock-order-form] thead th:nth-child(5) { width: 10%; }
+  .stock-order-page [data-stock-order-form] thead th:nth-child(6) { width: 12%; }
+  .stock-order-page [data-stock-order-form] thead th:nth-child(7) { width: 10%; }
+  .stock-order-page [data-stock-order-form] thead th:nth-child(8) { width: 9%; }
+  .stock-order-page [data-stock-order-row] td:first-child { white-space: normal; overflow-wrap: anywhere; }
+  .stock-order-page [data-stock-order-quantity] { min-width: 0; width: 100%; }
+}
 @media (max-width: 600px) {
   .stock-order-page [data-stock-order-form] table,
   .stock-order-page [data-stock-order-group] { display: block; }

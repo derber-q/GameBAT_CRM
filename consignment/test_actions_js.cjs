@@ -16,6 +16,7 @@ const button = {dataset: {consignmentAction: 'return'}, closest: (selector) => s
 const row = {dataset: {quantity: '1', name: 'Disc', platform: 'Partner', token: 'signed', actionUrl: '/row/'},
   querySelectorAll: () => [button], closest: (selector) => selector === '.consignment-product-group' ? group : platform, remove: () => removed = true};
 vm.runInNewContext(fs.readFileSync('static/js/consignment-actions.js', 'utf8'), {
+  window: {location: {pathname: '/crm/consignment/', search: '?search=Disc'}},
   document: {getElementById: (id) => elements[id], addEventListener: (event, fn) => callbacks[event] = fn},
   FormData: class extends Map {constructor() {super(); this.set('quantity', elements['consignment-action-quantity'].value);}},
   fetch: (_, options) => {calls++; posted = options.body; return new Promise((done) => resolve = done);},

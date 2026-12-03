@@ -100,7 +100,56 @@ function reconnectRuntime({login=false,concurrent=false}={}){
     {id:chrome.runtime.id,frameId:0,tab:{id:2},url:'https://www.avito.ru/orders'},resolve));
   return {run:()=>concurrent?Promise.all([run(),run()]):run(),get state(){return {reloads,requests};}};
 }
+function compositionRuntime(count,{incomplete=false,redirect=false,lostReceiver=false}={}){
+  let listener,reads=0,removed=0,received,opened=0,reloads=0;
+  const order_id='70000000000000001';
+  const crm={id:1,url:'http://127.0.0.1:8000/crm/sales/avito-extension/'};
+  const detail={id:3,url:redirect?'https://example.org/':'https://www.avito.ru/orders/'+order_id};
+  const chrome={runtime:{id:'test-extension',onMessage:{addListener(fn){listener=fn;}}},
+    storage:{session:{async get(){return{};},async set(){}}},tabs:{
+      async query(){return [crm];},async get(id){return id===3?detail:crm;},
+      async create({url,active}){if(active){opened++;return{id:4,url};}return detail;},
+      async update(id,{url}){assert.equal(id,3);if(!redirect)detail.url=url;return detail;},
+      async reload(id){assert.equal(id,3);reloads++;},
+      async remove(id){assert.equal(id,3);removed++;},
+      async sendMessage(id,message){
+        if(id===3){
+          assert.equal(message.type,'resource-orders:products');assert.equal(message.expected_count,count);
+          if(lostReceiver&&!reloads)throw new Error('Receiving end does not exist');
+          if(incomplete||++reads<3)return{ok:false,message:'Прочитаны только три превью'};
+          return {ok:true,order_id,expected_count:count,items:Array.from({length:count},(_,n)=>({title:'Game '+n,listing_id:String(10000+n),quantity:1}))};
+        }
+        if(message.data)received=message.data;
+        return {ok:true,url:'/crm/sales/avito-orders/1/create/'};
+      }}};
+  const context=vm.createContext({chrome,URL,console,crypto:globalThis.crypto,setTimeout(fn){queueMicrotask(fn);}});
+  for(const file of ['protocol.js','orders-background.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,file),'utf8'),context);
+  return {run:()=>new Promise(resolve=>listener({type:'resource-orders:action',action:'draft',order:{order_id,expected_count:count,titles:Array.from({length:Math.min(count,3)},(_,n)=>'Game '+n)}},
+    {id:chrome.runtime.id,frameId:0,tab:{id:2},url:'https://www.avito.ru/orders'},resolve)),
+    get state(){return{reads,removed,received,opened,reloads};}};
+}
 (async()=>{
+  for(const count of [1,2,3]){
+    const small=compositionRuntime(count);
+    assert.equal((await small.run()).ok,true);
+    assert.equal(small.state.reads,0,'Малый заказ не открывает дополнительную вкладку');
+    assert.equal(small.state.received.order.items.length,count);
+    assert.equal(small.state.removed,0);assert.equal(small.state.opened,1);
+  }
+  for(const count of [5,9]){
+    const full=compositionRuntime(count);
+    assert.equal((await full.run()).ok,true);
+    assert.equal(full.state.received.order.items.length,count);
+    assert.equal(full.state.reads,4);assert.equal(full.state.removed,1);assert.equal(full.state.opened,1);
+  }
+  for(const options of [{incomplete:true},{redirect:true}]){
+    const partial=compositionRuntime(9,options);
+    assert.equal((await partial.run()).ok,false);
+    assert.equal(partial.state.received,undefined);assert.equal(partial.state.opened,0);assert.equal(partial.state.removed,1);
+  }
+  const reconnect=compositionRuntime(9,{lostReceiver:true});
+  assert.equal((await reconnect.run()).ok,true);assert.equal(reconnect.state.reloads,1);
+  assert.equal(reconnect.state.received.order.items.length,9);
   const app=runtime();
   for(const sender of [{...app.sender,id:'other'},{...app.sender,frameId:1},{...app.sender,url:'https://evil.example/orders'}])
     assert.equal((await app.send({action:'lookup',ids:[]},sender)).ok,false);

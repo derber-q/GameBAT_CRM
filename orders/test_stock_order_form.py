@@ -68,6 +68,118 @@ class StockOrderFormTests(TestCase):
                 "price_list_item_id": source.pk, "prepayment_quantity": quantity, "postpayment_quantity": 0,
             } for source, quantity in ((self.cd_source, cd_quantity), (self.tech_source, tech_quantity)) if quantity])
 
+    def manual_choice_data(self, supplier, price='120.5'):
+        return self.data(**{f'stock_supplier_{self.cd_source.pk}': str(supplier.pk),
+            f'stock_manual_{self.cd_source.pk}': 'on', f'stock_price_{self.cd_source.pk}': price})
+
+    def test_manual_supplier_without_offer_is_saved_only_in_stock_order_snapshot(self):
+        other=Supplier.objects.create(name='Без предложения',letter='B',priority=2,phone_1='2')
+        response=self.client.get(self.url)
+        self.assertContains(response,f'name="stock_supplier_{self.cd_source.pk}"')
+        response=self.client.post(self.url,self.manual_choice_data(other))
+        self.assertRedirects(response,reverse('orders:preview'))
+        preview=self.client.get(reverse('orders:preview'))
+        self.assertContains(preview,'2460,25')
+        self.client.post(reverse('orders:preview'))
+        order=CustomerProcurementOrder.objects.get(); item=order.items.get(cd=self.cd)
+        self.assertEqual(item.selected_supplier_id,other.pk)
+        self.assertEqual(item.supplier_price_aed_snapshot,Decimal('120.5'))
+        self.assertEqual(item.prepayment_unit_price,Decimal('2460.25'))
+        self.assertEqual(item.price_list_item.stock_unit_cost,Decimal('2460.25'))
+        self.assertTrue(item.price_list_item.price_list.is_trip_addition)
+        self.assertEqual(order.price_list_id,self.price.pk)
+        self.cd_source.refresh_from_db()
+        self.assertEqual(self.cd_source.selected_supplier_id,self.supplier.pk)
+        self.assertEqual(self.cd_source.supplier_price_aed,Decimal('100'))
+        self.assertFalse(SupplierCDPrice.objects.filter(supplier=other,cd=self.cd).exists())
+        self.assertFalse(CashTransaction.objects.exists()); self.assertFalse(Supply.objects.exists())
+
+    def test_manual_price_replaces_existing_offer_without_changing_it(self):
+        response=self.client.post(self.url,self.manual_choice_data(self.supplier,'90,125'))
+        self.assertRedirects(response,reverse('orders:preview'))
+        self.client.post(reverse('orders:preview'))
+        item=CustomerProcurementOrder.objects.get().items.get(cd=self.cd)
+        self.assertEqual(item.supplier_price_aed_snapshot,Decimal('90.125'))
+        self.assertEqual(item.prepayment_unit_price,Decimal('1852.75'))
+        self.assertEqual(SupplierCDPrice.objects.get(supplier=self.supplier,cd=self.cd).price,Decimal('100'))
+
+    def test_selecting_saved_supplier_uses_its_version_price(self):
+        other=Supplier.objects.create(name='Другой',letter='B',priority=2,phone_1='2')
+        self.cd_source.supplier_offers.create(supplier=other,price_aed=120)
+        self.client.post(self.url,self.data(**{f'stock_supplier_{self.cd_source.pk}':str(other.pk)}))
+        self.client.post(reverse('orders:preview'))
+        item=CustomerProcurementOrder.objects.get().items.get(cd=self.cd)
+        self.assertEqual(item.selected_supplier_id,other.pk)
+        self.assertEqual(item.prepayment_unit_price,Decimal('2450.25'))
+
+    def test_supplier_without_offer_requires_price_and_bad_manual_prices_are_rejected(self):
+        other=Supplier.objects.create(name='Без цены',letter='B',priority=2,phone_1='2')
+        values=[self.data(**{f'stock_supplier_{self.cd_source.pk}':str(other.pk)})]
+        values += [self.manual_choice_data(other,price) for price in ('','0','-1','NaN','1e3','1.1234567')]
+        for data in values:
+            with self.subTest(data=data):
+                response=self.client.post(self.url,data)
+                self.assertEqual(response.status_code,200)
+                self.assertTrue(response.context['form'].errors)
+                self.assertNotIn('procurement_order_import_draft',self.client.session)
+        self.assertFalse(CustomerProcurementOrder.objects.exists())
+
+    def test_back_from_preview_keeps_supplier_manual_toggle_and_price(self):
+        self.client.post(self.url,self.manual_choice_data(self.supplier,'90.125'))
+        response=self.client.get(self.url+f'?price_list={self.price.pk}')
+        form=response.context['form']
+        self.assertEqual(str(form[f'stock_supplier_{self.cd_source.pk}'].value()),str(self.supplier.pk))
+        self.assertTrue(form[f'stock_manual_{self.cd_source.pk}'].value())
+        self.assertEqual(str(form[f'stock_price_{self.cd_source.pk}'].value()),'90.125')
+
+    def test_manual_price_is_separate_trip_line_when_same_supplier_already_has_this_product(self):
+        order=self.order('stock',2)
+        trip=create_trip(actor=self.user,order_ids=[order.pk],creation_key=uuid4())
+        url=reverse('orders:trip_stock_create',args=[trip.pk])
+        response=self.client.post(url,{**self.manual_choice_data(self.supplier,'90'),'trip_revision':trip.revision})
+        self.assertRedirects(response,reverse('orders:preview'))
+        self.client.post(reverse('orders:preview'))
+        created=CustomerProcurementOrder.objects.exclude(pk=order.pk).get()
+        self.assertEqual(created.trip_id,trip.pk)
+        lines=trip.lines.filter(cd=self.cd).order_by('supplier_price_aed_snapshot')
+        self.assertEqual(list(lines.values_list('supplier_price_aed_snapshot','quantity')),
+                         [(Decimal('90'),3),(Decimal('100'),2)])
+
+    def test_manual_choice_revalidates_exclusions_on_confirmation(self):
+        from catalog.models import ProductSupplierExclusion
+        self.client.post(self.url,self.manual_choice_data(self.supplier,'90'))
+        ProductSupplierExclusion.objects.create(cd=self.cd,supplier=self.supplier,created_by=self.user)
+        self.client.post(reverse('orders:preview'))
+        self.assertFalse(CustomerProcurementOrder.objects.exists())
+
+    def test_compact_post_carries_supplier_and_price_with_server_validation(self):
+        import json
+        fields=self.manual_choice_data(self.supplier,'90')
+        header={key:fields.pop(key) for key in ('price_list','recipient','comment')}
+        response=self.client.post(self.url,{**header,'stock_rows':json.dumps(fields)})
+        self.assertRedirects(response,reverse('orders:preview'))
+        self.client.post(reverse('orders:preview'))
+        self.assertEqual(CustomerProcurementOrder.objects.get().items.get(cd=self.cd).supplier_price_aed_snapshot,Decimal('90'))
+        for value in ('[1]','not-json','{"quantity_1": []}','{"unit_cost": "0"}'):
+            response=self.client.post(self.url,{**header,'stock_rows':value})
+            self.assertEqual(response.status_code,200)
+            self.assertTrue(response.context['form'].errors)
+
+    def test_price_snapshot_change_before_confirmation_does_not_create_order(self):
+        self.client.post(self.url,self.manual_choice_data(self.supplier,'90'))
+        self.cd_source.delivery_rub+=1; self.cd_source.save(update_fields=['delivery_rub'])
+        self.client.post(reverse('orders:preview'))
+        self.assertFalse(CustomerProcurementOrder.objects.exists())
+
+    def test_customer_order_cannot_supply_stock_pricing_fields(self):
+        from django.core.exceptions import ValidationError
+        with self.assertRaises(ValidationError):
+            create_customer_procurement_order(actor=self.user,price_list_id=self.price.pk,
+                recipient='Покупатель',comment='',purpose='customer',lines=[{
+                    'price_list_item_id':self.cd_source.pk,'prepayment_quantity':1,
+                    'stock_supplier_id':self.supplier.pk,'stock_manual_price_aed':'1'}])
+        self.assertFalse(CustomerProcurementOrder.objects.exists())
+
     def test_form_has_physical_stock_current_cost_and_saved_landed_cost(self):
         CDWarehouseStock.objects.create(cd=self.cd, warehouse=self.warehouse, quantity=2)
         other = Warehouse.objects.create(name="Другой склад")
@@ -84,7 +196,8 @@ class StockOrderFormTests(TestCase):
         self.assertIsNone(response.context['previous_trip'])
         self.assertEqual([row['previous_trip_quantity'] for row in rows], [0, 0])
         self.assertContains(response, 'На склад в предыдущем рейсе')
-        self.assertContains(response, 'css/stock-order-form.css?v=20261103-1')
+        self.assertContains(response, 'css/stock-order-form.css?v=20261126-1')
+        self.assertContains(response, 'js/stock-order-form.js?v=20261126-1')
         self.assertContains(response, 'data-unit-kopecks="205025"')
         self.assertContains(response, reverse("orders:upload"))
 
@@ -136,6 +249,66 @@ class StockOrderFormTests(TestCase):
         self.assertEqual(response.context['previous_trip'].pk, latest.pk)
         self.assertTrue(all(row['previous_trip_quantity'] == 0
             for group in response.context['groups'] for row in group['rows']))
+
+    def test_previous_trip_uses_current_arrival_quantities_instead_of_order_plan(self):
+        from .arrival import confirm_arrival, reduce_received
+        first, second = self.order('stock', 5, 3), self.order('stock', 4, 2)
+        customer = self.order('customer', 50, 40)
+        trip = create_trip(actor=self.user, order_ids=[first.pk,second.pk,customer.pk], creation_key=uuid4())
+        arrival = confirm_arrival(actor=self.user,batch_id=trip.pk,expected_revision=trip.revision,
+            usdt_aed='4',usdt_rub='80',actual_delivery='0')
+        quantities = {row.pk:2 if row.product_kind=='cd' else 0 for row in arrival.rows.filter(order=first)}
+        reduce_received(actor=self.user,arrival_id=arrival.pk,order_id=first.pk,
+            quantities=quantities,expected_revision=arrival.revision)
+        target = create_trip(actor=self.user,order_ids=[],creation_key=uuid4(),allow_empty=True)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(reverse('orders:trip_stock_create',args=[target.pk]))
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.context['previous_trip'].pk,trip.pk)
+        rows = {row['item'].product_kind:row for group in response.context['groups'] for row in group['rows']}
+        self.assertEqual((rows['cd']['previous_trip_quantity'],rows['tech']['previous_trip_quantity']),(6,2))
+        self.assertFalse(any(query['sql'].lstrip().upper().startswith(('INSERT ','UPDATE ','DELETE '))
+            for query in queries))
+        # Подсказка не переписывает исходный план, снимки и складские остатки.
+        self.assertEqual(first.items.get(cd=self.cd).quantity,5)
+        self.assertEqual(first.items.get(tech=self.tech).quantity,3)
+        self.assertFalse(CDWarehouseStock.objects.exists())
+        self.assertFalse(TechWarehouseStock.objects.exists())
+
+    def test_zero_received_stock_does_not_fall_back_to_original_order_quantity(self):
+        from .arrival import confirm_arrival, reduce_received
+        stock, customer = self.order('stock',5,3), self.order('customer',10,10)
+        trip = create_trip(actor=self.user,order_ids=[stock.pk,customer.pk],creation_key=uuid4())
+        arrival = confirm_arrival(actor=self.user,batch_id=trip.pk,expected_revision=trip.revision,
+            usdt_aed='4',usdt_rub='80',actual_delivery='0')
+        reduce_received(actor=self.user,arrival_id=arrival.pk,order_id=stock.pk,
+            quantities={row.pk:0 for row in arrival.rows.filter(order=stock)},expected_revision=arrival.revision)
+        response = self.client.get(self.url)
+        self.assertTrue(all(row['previous_trip_quantity']==0
+            for group in response.context['groups'] for row in group['rows']))
+
+    def test_cancelled_arrival_is_ignored_and_new_arrival_replaces_its_quantities(self):
+        from .arrival import confirm_arrival, reduce_received, unconfirm_arrival
+        stock = self.order('stock',5,3)
+        trip = create_trip(actor=self.user,order_ids=[stock.pk],creation_key=uuid4())
+        def arrive():
+            trip.refresh_from_db()
+            return confirm_arrival(actor=self.user,batch_id=trip.pk,expected_revision=trip.revision,
+                usdt_aed='4',usdt_rub='80',actual_delivery='0')
+        def quantities():
+            response=self.client.get(self.url)
+            return {row['item'].product_kind:row['previous_trip_quantity']
+                    for group in response.context['groups'] for row in group['rows']}
+        arrival=arrive()
+        arrival=reduce_received(actor=self.user,arrival_id=arrival.pk,order_id=stock.pk,
+            quantities={row.pk:1 for row in arrival.rows.all()},expected_revision=arrival.revision)
+        self.assertEqual(quantities(),{'cd':1,'tech':1})
+        unconfirm_arrival(actor=self.user,arrival_id=arrival.pk,expected_revision=arrival.revision)
+        self.assertEqual(quantities(),{'cd':5,'tech':3})
+        replacement=arrive()
+        reduce_received(actor=self.user,arrival_id=replacement.pk,order_id=stock.pk,
+            quantities={row.pk:2 for row in replacement.rows.all()},expected_revision=replacement.revision)
+        self.assertEqual(quantities(),{'cd':2,'tech':2})
 
     def test_trip_form_uses_preceding_trip_and_creates_order_in_selected_trip(self):
         old = self.order('stock', 7, 4)
@@ -211,12 +384,13 @@ class StockOrderFormTests(TestCase):
         from django.core.exceptions import ValidationError
         target = create_trip(actor=self.user, order_ids=[], creation_key=uuid4(), allow_empty=True)
         url = reverse('orders:trip_stock_create', args=[target.pk])
-        self.client.post(url, self.data(trip_revision=target.revision))
+        self.client.post(url, {**self.manual_choice_data(self.supplier,'90'), 'trip_revision':target.revision})
         with patch('orders.trips.assign_order_to_trip', side_effect=ValidationError('Распределение отклонено')):
             self.assertContains(self.client.post(reverse('orders:preview')), 'Распределение отклонено')
         self.assertEqual(CustomerProcurementOrder.objects.count(), 0)
         self.assertEqual(target.lines.count(), 0)
         self.assertEqual(target.source_orders.count(), 0)
+        self.assertFalse(type(self.price).objects.filter(is_trip_addition=True).exists())
 
     def test_trip_arrival_after_preview_blocks_order_creation(self):
         from django.utils import timezone

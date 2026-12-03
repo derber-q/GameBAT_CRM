@@ -118,6 +118,6 @@ class PriceControlTests(TestCase):
         self.assertContains(response,'name="avito_markup_from_wholesale"')
         self.assertContains(response,'name="yandex_markup_from_wholesale"')
         self.assertContains(response,'data-markup-for="avito_price"')
-        fields=[f.name for section in response.context['form_sections'] if section['title']=='Коммерческая информация' for f in section['fields']]
+        fields=[f.name for section in response.context['form_sections'] if section['title']=='Цены и наценки' for f in section['fields']]
         self.assertEqual(fields.index('avito_markup_from_wholesale'),fields.index('avito_price')+1)
         self.assertEqual(fields.index('yandex_markup_from_wholesale'),fields.index('yandex_market_price')+1)

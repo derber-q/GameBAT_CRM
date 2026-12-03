@@ -6,7 +6,7 @@ from core.db_retry import retry_database_lock
 from warehouse.models import Warehouse
 from partners.models import Supplier
 from .access import BotDenied, authorize, consume_link, check_function_access
-from .menu import (WHOLESALE, SUPPLIER_TEMPLATES, DIGITAL_PRICES, FUNCTIONS, main_menu,
+from .menu import (WHOLESALE, SUPPLIER_TEMPLATES, DIGITAL_PRICES, RETIRED_DIGITAL_FUNCTIONS, main_menu,
                    warehouse_menu, supplier_menu, supplier_label, screen_reply)
 from .models import StaffBot, StaffBotUpdate, StaffBotJob, StaffBotJobDocument
 
@@ -71,16 +71,12 @@ def _dispatch(bot, update, receipt):
         consume_link(bot, text.split(' ', 1)[1].strip(), chat_id, sender.get('username', ''))
     access, user = authorize(bot, chat_id)
     data = callback.get('data') if callback else None
-    root_callback = isinstance(data, str) and (data == 'menu' or data in FUNCTIONS)
-    root_text = not callback and (text.split(' ', 1)[0] in ('/start', '/menu', '/help')
-                                 or any(text == item.title for item in FUNCTIONS.values()))
-    if root_callback or root_text:
-        from digital_sales.models import StaffConversation
-        StaffConversation.objects.filter(access=access).delete()
-    from digital_sales.staff_balances import handle as buyer_balance_handle
-    buyer_balance_reply = buyer_balance_handle(access, message, callback)
-    if buyer_balance_reply is not None:
-        return buyer_balance_reply
+    retired = (isinstance(data, str) and (data in {item.code for item in RETIRED_DIGITAL_FUNCTIONS}
+               or data.startswith(('dg:', 'dbal:', 'dbalcheck:', 'buyerbalance:')))
+               or not callback and text in {item.title for item in RETIRED_DIGITAL_FUNCTIONS})
+    if retired:
+        return {'text': 'Цифровые продажи и балансы в CRM-боте отключены. '
+                       'Продолжите работу в Digital-боте: @ReSOURSE_digital_goods_BOT.'}
     from digital_prices.staff import handle as digital_price_handle
     price_reply = digital_price_handle(bot, access, receipt, chat_id, message, callback)
     if price_reply is not None:
@@ -89,14 +85,6 @@ def _dispatch(bot, update, receipt):
     control_reply = wholesale_control(access, message, callback)
     if control_reply is not None:
         return control_reply
-    from digital_sales.reconciliation import handle as balance_handle
-    balance_reply = balance_handle(access, user, callback)
-    if balance_reply is not None:
-        return balance_reply
-    from digital_sales.telegram import handle as digital_handle
-    digital_reply = digital_handle(access, user, message, callback)
-    if digital_reply is not None:
-        return digital_reply
     data = callback.get('data') if callback else None
     if data == 'menu' or (not callback and text.split(' ', 1)[0] in ['/start', '/menu', '/help']):
         menu = main_menu(user)
@@ -127,6 +115,12 @@ def _dispatch(bot, update, receipt):
         value = data.split(':', 1)[1]
         if value.isascii() and value.isdecimal() and len(value) <= 18:
             return _request_price(bot, access, int(value), receipt, chat_id)
+    if not callback:
+        # Старое ожидание цены/реквизитов не должно возобновлять упразднённый диалог.
+        from digital_sales.models import StaffConversation
+        if StaffConversation.objects.filter(access=access, expires_at__gt=timezone.now()).exists():
+            return {'text': 'Цифровые продажи в CRM-боте отключены. Продолжите работу в Digital-боте: '
+                            '@ReSOURSE_digital_goods_BOT.'}
     raise BotDenied('unknown_command', 'Откройте /menu и выберите доступную функцию.')
 
 

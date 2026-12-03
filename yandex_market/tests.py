@@ -145,7 +145,8 @@ class MarketTests(TestCase):
         self.connection.dirty_fields = ["barcodes"]
         self.connection.save()
         client = Mock()
-        sync_product(self.connection.pk, client=client)
+        with self.assertRaises(ValidationError):
+            sync_product(self.connection.pk, client=client)
         self.assertEqual(client.call.call_count, 1)
         self.assertEqual(client.call.call_args.kwargs["body"]["skuItems"][0]["count"], 0)
         self.connection.refresh_from_db()
@@ -437,14 +438,26 @@ class MarketTests(TestCase):
 
     def test_uploaded_image_has_separate_public_identifier(self):
         from PIL import Image
+        from django.core.files.base import ContentFile
+        from .disk_client import ROOT
+        from .storage import reference_name
         upload = BytesIO()
-        Image.new("RGB", (10, 10), "red").save(upload, "PNG")
+        Image.new("RGB", (200, 200), "red").save(upload, "PNG")
         upload.seek(0)
-        with tempfile.TemporaryDirectory() as folder, override_settings(MEDIA_ROOT=folder):
+        integration = self.connection.integration
+        integration.configuration = {**integration.configuration, "yandex_disk": {"uid": "123", "enabled": True, "version": "test"}}
+        integration.save(update_fields=["configuration"])
+        path = ROOT + f"/GB-{self.connection.product_kind.upper()}-{self.connection.product.pk}/" + "a" * 64 + ".png"
+        name = reference_name(integration, path)
+        prepared = {"name": name, "source": {"yandex_disk": {"version": "test", "name": name, "path": path,
+            "sha256": "a" * 64, "public_url": "https://disk.yandex.ru/i/photo"}}}
+        with patch("yandex_market.draft_images.prepare_images", return_value=[prepared]), patch(
+                "yandex_market.storage.YandexDiskStorage._open", side_effect=lambda *args: ContentFile(upload.getvalue())):
             media = save_image(self.connection, upload)
             response = self.client.get(reverse("yandex_market:media", args=[media.public_id]))
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response["Content-Type"], "image/jpeg")
+            self.assertEqual(response["Content-Type"], "image/png")
+            self.assertTrue(media.image.name.startswith("ymdisk/"))
             with patch('django.http.response.signals.request_finished.send'):
                 response.close()
 
@@ -573,14 +586,11 @@ class MarketTests(TestCase):
         sync_product(self.connection.pk, client=client)
         client.call.assert_not_called()
 
-    def test_new_offer_has_stable_id_and_requires_category(self):
-        product = CD.objects.create(platform=self.product.platform, name="Новый", sku="NEW-YM", yandex_market_price=100)
-        link = create_offer(integration=self.integration, product_kind="cd", product_id=product.pk, actor=self.user)
-        self.assertEqual(link.remote_offer.offer_id, f"GB-CD-{product.pk}")
-        self.assertTrue(link.is_new)
+    def test_legacy_create_offer_requires_confirmed_draft(self):
+        product = CD.objects.create(platform=self.product.platform, name="Новый диск", sku="NEW-YM")
         with self.assertRaises(ValidationError):
-            activate(link.pk, self.user, sell=True)
-        self.assertFalse(SyncJob.objects.exists())
+            create_offer(integration=self.integration, product_kind="cd", product_id=product.pk, actor=self.user)
+        self.assertFalse(RemoteOffer.objects.filter(integration=self.integration, offer_id=f"GB-CD-{product.pk}").exists())
 
     def test_parameters_cleared_when_category_changes(self):
         from .forms import ContentForm
@@ -591,13 +601,21 @@ class MarketTests(TestCase):
 
     def test_photo_order_and_main_photo_are_preserved(self):
         from .models import Media
-        Media.objects.create(connection=self.connection, image="first.jpg", position=2)
+        from .disk_client import ROOT
+        first = Media.objects.create(connection=self.connection, image="first.jpg", position=2)
         main = Media.objects.create(connection=self.connection, image="main.jpg", position=0)
         self.connection.content = {"pictures": []}
         self.connection.dirty_fields = ["pictures"]
-        with override_settings(YANDEX_MARKET_PUBLIC_URL="https://crm.example.com"):
+        integration = self.connection.integration
+        integration.configuration = {**integration.configuration, "yandex_disk": {"enabled": True, "version": "test"}}
+        folder = ROOT + f"/GB-{self.connection.product_kind.upper()}-{self.product.pk}/"
+        self.connection.last_sent_state = {"disk_media": {"files": [
+            {"id": row.pk, "name": row.image.name, "version": "test", "sha256": digest * 64,
+             "path": folder + digest * 64 + ".png", "public_url": "https://disk.yandex.ru/i/" + label}
+            for row, digest, label in [(first, "a", "first"), (main, "b", "main")]]}}
+        with patch("yandex_market.disk_media.disk_token", return_value="fake"):
             payload = build_content(self.connection)
-        self.assertIn(str(main.public_id), payload["pictures"][0])
+        self.assertEqual(payload["pictures"][0], "https://disk.yandex.ru/i/main")
         self.assertEqual(len(payload["pictures"]), 2)
 
     def test_multibarcode_search_and_signed_binding_preview(self):
@@ -768,7 +786,7 @@ class MarketTests(TestCase):
         call.assert_not_called()
         for value in (offer["name"], offer["description"], offer["vendor"], offer["vendorCode"], offer["barcodes"][0], "Локализация", "Субтитры на русском", *offer["pictures"]):
             self.assertContains(page, value)
-        self.assertContains(page, f'aria-controls="ym-product-content-{link.pk}"')
+        self.assertContains(page, f'aria-controls="ym-editor-{link.integration_id}"')
         self.product.refresh_from_db()
         self.assertEqual(self.product.name, "Тестовый диск")
         self.assertFalse(self.product.title_image)
@@ -778,7 +796,7 @@ class MarketTests(TestCase):
         self.client.force_login(self.worker)
         response = self.client.get(reverse("nomenclature:cd_detail", args=[self.product.pk]))
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, f'aria-controls="ym-product-content-{self.connection.pk}"')
+        self.assertNotContains(response, 'aria-controls="ym-editors"')
         self.assertNotContains(response, "https://example.com/old.jpg")
 
     def test_parameter_update_always_includes_category(self):

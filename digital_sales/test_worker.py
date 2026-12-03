@@ -165,7 +165,7 @@ class WorkerTests(TestCase):
         health.progress.assert_any_call(verified=False, error='supplier_chat_access')
         health.progress.assert_called_with(verified=True, error='')
 
-    def test_lost_access_alert_is_queued_once_for_connected_staff(self):
+    def test_lost_access_is_audited_without_legacy_crm_notification(self):
         from django.contrib.auth import get_user_model
         from telegram_bots.models import StaffBot, StaffBotAccess
         from .models import Notification, AuditEvent
@@ -174,9 +174,10 @@ class WorkerTests(TestCase):
         StaffBotAccess.objects.create(bot=staff_bot, user=user, allowed=True, telegram_user_id=77)
         for _ in range(2):
             self.run_once(FakeClient([], membership='left'))
-        self.assertEqual(Notification.objects.count(), 1)
+        self.assertEqual(Notification.objects.count(), 0)
         self.assertEqual(AuditEvent.objects.filter(kind='supplier_access_lost').count(), 1)
-        self.assertIn('не может читать', Notification.objects.get().text)
+        self.bot.refresh_from_db()
+        self.assertEqual(self.bot.error_category, 'supplier_chat_access')
 
     def test_webhook_and_wrong_bot_are_blocked_without_deletion(self):
         for client in [FakeClient([], webhook='https://example.invalid/webhook'), FakeClient([], username='WrongBot')]:

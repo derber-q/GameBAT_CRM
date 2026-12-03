@@ -14,6 +14,44 @@ import uuid
 
 
 class IngestionTests(TestCase):
+    def test_compact_ready_before_checklist_and_repeated_message_keep_one_order(self):
+        ready=self.event('✅ @GameBAT_Store | #6099 готов | Показать ✅')
+        order=accept_update(ready)
+        self.assertTrue(order.goods_received); self.assertFalse(order.checklist_received)
+        repeated=accept_update(ready)
+        self.assertIsNone(repeated)  # Уже подтверждённый update не обрабатывается повторно.
+        self.assertEqual(DigitalOrder.objects.count(),1)
+        result=accept_update(self.event(checklist()))
+        self.assertEqual(result.pk,order.pk); self.assertEqual(result.state,'ready')
+        self.assertEqual(SupplierPurchase.objects.count(),1); self.assertEqual(DigitalOrder.objects.count(),1)
+
+    def test_compact_ready_group_must_match_confirmed_composition(self):
+        order=accept_update(self.event(checklist('● A · 100 руб | #6099\n● B · 200 руб | #6100','300')))
+        result=accept_update(self.event('✅ @GameBAT_Store | #6099+2 готовы | Показать ✅'))
+        self.assertEqual(result.pk,order.pk); self.assertFalse(result.goods_received)
+        self.assertEqual(result.state,'review')
+
+    def test_compact_recovery_does_not_trust_wrong_number_sender_or_obsolete_version(self):
+        from .crypto import encrypt
+        from .recovery import recover_lifecycle_message
+        from django.core.exceptions import ValidationError
+        user=get_user_model().objects.create_superuser(username='recover-ready')
+        order=accept_update(self.event(checklist()))
+        source=order.messages.get()
+        message=SupplierMessage.objects.create(supplier=source.supplier,order=order,chat_id=source.chat_id,
+            message_id=source.message_id+100,kind='data',sender_id=source.sender_id,occurred_at=timezone.now(),
+            encrypted_payload=encrypt({'text':'✅ @GameBAT_Store | #6098 готов | Показать ✅'}),fingerprint='ready-wrong')
+        with self.assertRaises(ValidationError): recover_lifecycle_message(actor=user,message_id=message.pk)
+        message.encrypted_payload=encrypt({'text':'✅ @GameBAT_Store | #6099 готов | Показать ✅'})
+        message.sender_id=999999; message.save()
+        with self.assertRaises(ValidationError): recover_lifecycle_message(actor=user,message_id=message.pk)
+        message.sender_id=source.sender_id; message.save()
+        SupplierMessage.objects.create(supplier=source.supplier,order=order,chat_id=source.chat_id,
+            message_id=message.message_id,edit_version=1,kind='data',sender_id=source.sender_id,occurred_at=timezone.now(),
+            encrypted_payload=encrypt({'text':'Ошибка, пока в работе'}),fingerprint='ready-obsolete')
+        with self.assertRaises(ValidationError): recover_lifecycle_message(actor=user,message_id=message.pk)
+        order.refresh_from_db(); self.assertFalse(order.goods_received)
+
     def test_recovery_links_legacy_empty_cancellation_to_already_ignored_original(self):
         from .services import ignore_incoming_order
         from .recovery import recover_lifecycle_message
@@ -64,6 +102,7 @@ class IngestionTests(TestCase):
         self.assertEqual(result.cost, Decimal('844'))
         self.assertEqual(SupplierPurchase.objects.get(order=order).amount, Decimal('844'))
         self.assertEqual(list(BalanceMovement.objects.values_list('pk', 'delta')), movements)
+        self.assertEqual(expected_balance(self.supplier), self.supplier.balance)
 
     def test_queue_and_work_are_normal_waiting_without_confirmed_purchase(self):
         for index, status in enumerate(('🕐 В очереди', '⏳ В работе', '⏳ Ожидается')):

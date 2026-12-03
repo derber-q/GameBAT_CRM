@@ -72,42 +72,12 @@ def map_legacy(*, actor, old_id, new_id):
 
 @transaction.atomic
 def confirm_refund(*, actor, line_id, reason):
-    """Только явное подтверждение сотрудника после фактической сверки возврата."""
-    import uuid
-    from digital_sales.models import BalanceMovement
-    from .models import PurchaseLine, BalanceHold, ConfirmedRefund
+    """Ручной повтор использует тот же однократный возврат, что и обработчик API."""
+    from .refunds import refund_cancelled_line
     actor = require(actor, 'digital_shop.manage_shop', 'digital_sales.adjust_digital_balances')
     if not isinstance(reason, str) or not 10 <= len(reason.strip()) <= 500:
         raise ValidationError('Укажите проверяемое основание подтверждённого возврата (10–500 символов).')
-    write_lock()
-    line = PurchaseLine.objects.select_for_update().select_related('intent').get(pk=line_id)
-    previous = ConfirmedRefund.objects.filter(line=line).first()
-    if previous:
-        return previous
-    if line.status != 'cancelled' or line.settled_at or line.confirmed_cost is None:
-        raise ValidationError('Требуется отменённая внешняя позиция без выполненной клиентской продажи.')
-    movement = None
-    if line.confirmed_cost:
-        if not line.supplier_movement_id:
-            raise ValidationError('Исходное списание не найдено.')
-        movement = BalanceMovement.objects.create(supplier_id=line.supplier_movement.supplier_id, delta=line.confirmed_cost,
-            kind='reversal', reversal_of=line.supplier_movement, actor=actor, reason=reason.strip(),
-            operation_key=uuid.uuid5(line.intent_id, 'refund:' + line.line_id))
-    refund = ConfirmedRefund.objects.create(line=line, amount=line.confirmed_cost, movement=movement, actor=actor, reason=reason.strip())
-    hold = BalanceHold.objects.select_for_update().get(intent=line.intent)
-    if hold.state != 'active' or hold.remaining < line.client_price:
-        raise ValidationError('Резерв требует сверки.')
-    hold.remaining -= line.client_price
-    if not hold.remaining:
-        hold.state = 'settled'
-    hold.save(update_fields=['remaining', 'state'])
-    line.status, line.settled_at = 'refunded', timezone.now()
-    line.save(update_fields=['status', 'settled_at'])
-    if not line.intent.lines.filter(settled_at__isnull=True).exists():
-        line.intent.state, line.intent.finished_at, line.intent.encrypted_body = 'done', timezone.now(), ''
-        line.intent.save(update_fields=['state', 'finished_at', 'encrypted_body'])
-    AuditEvent.objects.create(actor=actor, intent=line.intent, kind='refund_confirmed', detail={'line': line.pk})
-    return refund
+    return refund_cancelled_line(actor=actor, line_id=line_id, reason=reason.strip())
 
 
 @transaction.atomic

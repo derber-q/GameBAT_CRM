@@ -11,7 +11,7 @@ from django.utils import timezone
 from catalog.models import CD, Tech
 from warehouse.inventory import global_stock
 from .client import MarketError, YandexMarketClient, json_bytes
-from .content import build_content
+from .content import build_content, content_fingerprint
 from .models import AuditEvent, CategorySchema, Integration, OfferConnection, RemoteOffer, ReturnMetadata, SyncJob
 from .product_dimensions import prepare_connection_dimensions
 from .queue import enqueue, product_after_commit
@@ -90,10 +90,13 @@ def check_connection(integration, *, client=None):
         warehouses = list(client.pages("getPagedWarehouses", body={"campaignIds": [integration.campaign_id]}, key="warehouses", limit=30))
         if not any(w.get("id") == integration.partner_warehouse_id and w.get("campaignId") == integration.campaign_id for w in warehouses):
             raise ValidationError("Целевой склад не принадлежит выбранному FBS-магазину.")
-    integration.configuration = {**integration.configuration, **configuration}
-    integration.checked_at = timezone.now()
-    integration.last_error = ""
-    integration.save(update_fields=["configuration", "checked_at", "last_error"])
+    with transaction.atomic():
+        Integration.objects.filter(pk=integration.pk).update(last_sync_at=F("last_sync_at"))
+        integration.refresh_from_db(fields=["configuration"])
+        integration.configuration = {**integration.configuration, **configuration}
+        integration.checked_at = timezone.now()
+        integration.last_error = ""
+        integration.save(update_fields=["configuration", "checked_at", "last_error"])
     return integration
 
 
@@ -250,30 +253,9 @@ def unlink_offer(connection_id, actor, *, replacement=None):
     return connection
 
 
-@transaction.atomic
 def create_offer(*, integration, product_kind, product_id, actor):
-    Integration.objects.filter(pk=integration.pk).update(last_sync_at=F("last_sync_at"))
-    model = {"cd": CD, "tech": Tech}.get(product_kind)
-    if model is None:
-        raise ValidationError("Выберите CD или Tech.")
-    product = model.objects.active().get(pk=product_id)
-    offer_id = f"GB-{product_kind.upper()}-{product.pk}"
-    if RemoteOffer.objects.filter(integration=integration, offer_id=offer_id).exists():
-        raise ValidationError("Такой offerId уже использован. Найдите существующую карточку.")
-    remote = RemoteOffer.objects.create(integration=integration, offer_id=offer_id, name=product.name)
-    connection = bind_offer(remote_id=remote.pk, product_kind=product_kind, product_id=product_id, actor=actor)
-    from .content import valid_gtin
-    content = {"name": product.name, "description": product.description, "vendorCode": product.sku}
-    if product_kind == "tech":
-        content["vendor"] = product.brand.name
-    codes = [code for code in product.barcodes.values_list("value", flat=True) if valid_gtin(code)]
-    if codes:
-        content["barcodes"] = codes
-    connection.content = {key: value for key, value in content.items() if value}
-    connection.is_new = True
-    prepare_connection_dimensions(connection)
-    connection.save(update_fields=["content", "dirty_fields", "is_new"])
-    return connection
+    """Прежний вход больше не создаёт фиктивную связь без черновика и подтверждения FBS."""
+    raise ValidationError("Сохраните локальный черновик и подтвердите актуальную цену FBS в карточке товара.")
 
 
 @transaction.atomic
@@ -359,17 +341,35 @@ def sync_product(connection_id, *, client=None, force=False):
     price = connection.product.yandex_market_price
     content_error = None
     try:
-        content = build_content(connection) if connection.sell_on_yandex else {"offerId": connection.remote_offer.offer_id}
-    except ValidationError as exc:
+        from .disk_media import prepare_connection_images, storage_signature
+        if (storage_signature(connection.integration) and connection.media.filter(active=True).exists()
+                and (connection.is_new or "pictures" in connection.dirty_fields)):
+            prepare_connection_images(connection, job=getattr(client, "job", None))
+        content = build_content(connection)
+    except (ValidationError, MarketError) as exc:
         if connection.is_new:
             raise
         content, content_error = {"offerId": connection.remote_offer.offer_id}, exc
     desired_hash = hashlib.sha256(json_bytes({"content": content, "price": price, "quantity": quantity})).hexdigest()
     remote = connection.remote_offer
     sent = dict(connection.last_sent_state)
-    if connection.sell_on_yandex and connection.is_new:
-        client.call("updateOfferMappings", body={"offerMappings": [{"offer": content}]}, entity_id=remote.offer_id)
-    if connection.sell_on_yandex:
+    if connection.is_new:
+        approval = sent.get("creation_confirmed", {})
+        if approval.get("hash_version") == 2:
+            expected_approval = {"price": str(price), "content_hash": content_fingerprint(content), "hash_version": 2}
+        else:
+            # Старое подтверждение принимается только при точном совпадении прежнего отпечатка.
+            expected_approval = {"price": str(price), "content_hash": hashlib.sha256(json_bytes(content)).hexdigest()}
+        if approval != expected_approval:
+            raise ValidationError("Создание требует актуального подтверждения контента и рассчитанной цены FBS в карточке CRM.")
+        # После неизвестного сетевого результата сначала проверяем каталог, не создаём вслепую повторно.
+        rows = client.call("getOfferMappings", body={"offerIds": [remote.offer_id]}).get("result", {}).get("offerMappings", [])
+        existing = next((row["offer"] for row in rows if row.get("offer", {}).get("offerId") == remote.offer_id), None)
+        if existing and not all(content_values_equal(key, value, existing.get(key)) for key, value in content.items() if key not in {"offerId", "parameterValues"}):
+            raise ValidationError("offerId уже существует с другими данными. Обновите статус и подтвердите привязку.")
+        if not existing:
+            client.call("updateOfferMappings", body={"offerMappings": [{"offer": content}]}, entity_id=remote.offer_id)
+    if connection.sell_on_yandex or connection.is_new:
         if price is None or price <= 0:
             raise ValidationError("Укажите положительную цену Яндекс Маркет в CRM.")
         price_known = Decimal(str(sent["price"])) if "price" in sent and not force else remote.remote_price
@@ -391,14 +391,14 @@ def sync_product(connection_id, *, client=None, force=False):
     # Ошибка необязательного контента не задерживает актуализацию складского остатка.
     if content_error:
         raise content_error
-    if connection.sell_on_yandex and not connection.is_new and len(content) > 1:
+    if not connection.is_new and len(content) > 1:
         client.call("updateOfferMappings", body={"offerMappings": [{"offer": content}]}, entity_id=remote.offer_id)
     resume_display_after_sync(connection, client=client, price=price, quantity=quantity)
     # HTTP-успех означает принятие запроса. Снимки цены/остатка обновляет чтение API.
     OfferConnection.objects.filter(pk=connection.pk, revision=revision).update(
         state="synced", last_success_at=timezone.now(), last_error="", last_sent_hash=desired_hash,
         last_sent_state=sent,
-        **({"is_new": False, "dirty_fields": [], "delete_fields": []} if connection.sell_on_yandex else {}),
+        is_new=False, dirty_fields=[], delete_fields=[],
     )
 
 

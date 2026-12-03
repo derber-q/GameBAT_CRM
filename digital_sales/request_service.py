@@ -15,6 +15,7 @@ from .models import DigitalBot,BuyerBalanceChat,DigitalOrder,AuditEvent
 from .request_models import CustomerRequestConfig,CustomerRequest,CustomerRequestStaff,CustomerRequestMessage
 
 PERMISSIONS=('digital_sales.telegram_digital_sales','digital_sales.create_digital_sales','sales.create_sale')
+AUTOMATIC_SEND_KEY='_automatic_supplier_order'
 
 
 def config():
@@ -66,8 +67,7 @@ def save_request_price(*,actor,request_id,revision,price):
         else:
             row.state='revoked'; row.save(update_fields=['state'])
     AuditEvent.objects.create(actor=actor,kind='request_staff_price_saved',detail=f'request={request.pk}; revision={request.revision}')
-    notify_staff(request)
-    return request
+    return send_automatically(request.pk,request.revision)
 
 
 def enqueue(kind,key,chat_id,*,request=None,access=None,buyer_id=None,payload=None,part=0):
@@ -134,7 +134,7 @@ def menu_payload():
         rows.append([button(request,label,'open')])
         # Полная строка в тексте остаётся видимой, когда Telegram обрезает длинную кнопку на телефоне.
         descriptions.append(f'№{request.number} · {request.buyer_name[:35]}\n{supplier} · {status}')
-    return {'text':('Заявки покупателей. Выберите заказ.\n\n'+'\n\n'.join(descriptions)) if rows else 'Новых заявок покупателей нет.',
+    return {'text':('Заявки покупателей. Выберите заказ.\n\n'+'\n\n'.join(descriptions)) if descriptions else 'Новых заявок покупателей нет.',
         'reply_markup':{'inline_keyboard':rows}}
 
 
@@ -207,10 +207,11 @@ def notify_staff(request,*,only=None):
         enqueue('staff_order',base+f':order:{request.revision}',session.private_chat_id,request=request,access=access)
         if request.digital_order_id:
             if request.encrypted_result:
+                from digital_shop.public import result_payload
                 result=decrypt(request.encrypted_result)
                 for part,text in enumerate(result['parts']):
                     enqueue('staff_result',base+f':result:{request.revision}:{part}',session.private_chat_id,
-                        request=request,access=access,payload={'text':text},part=part)
+                        request=request,access=access,payload=result_payload(text),part=part)
             enqueue('staff_controls',base+f':controls:{request.revision}',session.private_chat_id,request=request,access=access)
         refresh_menu(session,base+f':menu:{request.revision}')
 
@@ -221,7 +222,8 @@ def open_request(request,session,update_id):
     payloads=[header(request),order_card(request)]
     if request.digital_order_id:
         if request.encrypted_result:
-            payloads.extend({'text':text} for text in decrypt(request.encrypted_result)['parts'])
+            from digital_shop.public import result_payload
+            payloads.extend(result_payload(text) for text in decrypt(request.encrypted_result)['parts'])
         payloads.append(controls(request))
     for part,payload in enumerate(payloads):
         enqueue('notice',f'request:open:{update_id}:{part}',session.private_chat_id,
@@ -277,8 +279,11 @@ def order_card(request):
     elif request.state=='awaiting_price':
         text+='\n\nОжидается конечная цена. Её может указать автор в розничном чате или сотрудник кнопкой ниже.'
         rows=[[button(request,'Отменить','cancel')]]
-    elif request.state=='cancelled': text+='\n\nЗаявка отменена. Поставщику не отправлена.'
-    elif request.state in ('sending','send_uncertain'): text+='\n\nОтправка требует проверки; повторная заявка автоматически не отправляется.'
+    elif request.state=='cancelled':
+        text+=('\n\nОбработка ошибочной заявки прекращена. История отправки поставщику сохранена.'
+            if request.sent_at or request.supplier_message_id else '\n\nЗаявка отменена. Поставщику не отправлена.')
+    elif request.state=='sending': text+='\n\nЗаказ принят и отправляется поставщику.'
+    elif request.state=='send_uncertain': text+='\n\nОтправка требует проверки; повторная заявка автоматически не отправляется.'
     elif request.state=='sent': text+='\n\nЗаказ отправлен. Ожидается ответ поставщика.'
     elif request.state=='changed': text+='\n\nПокупатель изменил сообщение после отправки. Проверьте изменения в оригинале.'
     if request.state in ('sent','send_uncertain','changed') and not request.digital_order_id:
@@ -338,17 +343,19 @@ def cancel_request(request_id,revision,actor):
     return request
 
 
-@retry_database_lock
-@transaction.atomic
-def approve(request_id,revision,actor,*,access=None):
-    from .services import require
-    actor=require(actor,*PERMISSIONS)
-    if access is None: access=StaffBotAccess.objects.filter(user=actor,allowed=True,revoked_at__isnull=True,telegram_user_id__isnull=False).first()
-    if access is None or check_access(access).pk!=actor.pk: raise PermissionDenied('Доступ CRM-бота отозван.')
-    request=CustomerRequest.objects.select_for_update().get(pk=request_id)
+@sensitive_variables()
+def _queue_supplier_order(request,revision,*,actor=None,access=None,automatic=False):
+    """Общее основание единственной отправки; вызывается под блокировкой заявки."""
     if request.state=='awaiting_price': raise ValidationError('Сначала автор заявки должен указать конечную цену в розничном чате.')
     if request.state!='review': return request
     if request.revision!=revision: raise ValidationError('Заявка изменилась. Откройте актуальную карточку.')
+    if request.digital_order_id or request.supplier_message_id or request.sent_at:
+        raise ValidationError('Заказ уже передан поставщику. Повторная отправка запрещена.')
+    if automatic and request.is_retail and (request.final_price is None or request.final_price<=0):
+        raise ValidationError('Сначала укажите положительную конечную цену розничного заказа.')
+    previous=request.deliveries.filter(kind='supplier_order').first()
+    if previous and (previous.message_id or previous.state in ('sending','sent','uncertain')):
+        raise ValidationError('Результат предыдущей отправки требует проверки. Повторная отправка запрещена.')
     check_binding(request)
     current=config()
     if not current: raise ValidationError('Отправка поставщику не настроена.')
@@ -356,15 +363,41 @@ def approve(request_id,revision,actor,*,access=None):
     request.approved_by=actor; request.sending_at=timezone.now(); request.revision+=1
     request.save()
     payload={'text':f'Номер заказа: {request.number}\n\n'+decrypt(request.encrypted_text)['text']}
+    if automatic: payload[AUTOMATIC_SEND_KEY]=True
     message=enqueue('supplier_order',f'request:{request.pk}:supplier',request.supplier_chat_id,request=request,access=access,payload=payload)
     if message.state in ('error','revoked') and not message.message_id:
         message.access=access; message.chat_id=request.supplier_chat_id
         message.encrypted_payload=encrypt(payload); message.state='queued'; message.error_category=''
         message.attempts=0; message.next_at=None
         message.save()
-    AuditEvent.objects.create(actor=actor,kind='customer_request_approved',detail=f'request={request.pk}')
+    AuditEvent.objects.create(actor=actor,
+        kind='customer_request_auto_queued' if automatic else 'customer_request_approved',detail=f'request={request.pk}')
     notify_staff(request)
     return request
+
+
+@retry_database_lock
+@transaction.atomic
+def send_automatically(request_id,revision):
+    """Новая заявка из привязанного чата не ждёт действий сотрудника в личном боте.
+
+    Признак автоматической отправки хранится в зашифрованном outbox и не уходит
+    поставщику. Старые заявки при запуске worker автоматически не одобряются.
+    """
+    request=CustomerRequest.objects.select_for_update().get(pk=request_id)
+    return _queue_supplier_order(request,revision,automatic=True)
+
+
+@retry_database_lock
+@transaction.atomic
+def approve(request_id,revision,actor,*,access=None):
+    """Ручное действие для старых заявок и проверенного отказа доставки."""
+    from .services import require
+    actor=require(actor,*PERMISSIONS)
+    if access is None: access=StaffBotAccess.objects.filter(user=actor,allowed=True,revoked_at__isnull=True,telegram_user_id__isnull=False).first()
+    if access is None or check_access(access).pk!=actor.pk: raise PermissionDenied('Доступ CRM-бота отозван.')
+    request=CustomerRequest.objects.select_for_update().get(pk=request_id)
+    return _queue_supplier_order(request,revision,actor=actor,access=access)
 
 
 @sensitive_variables()
@@ -376,14 +409,16 @@ def queue_release(request,sale):
         raise ValidationError('Продажа не соответствует заявке покупателя.')
     if request.state=='completed': return
     from .request_results import prepare_result
-    result=prepare_result(request.digital_order,request.number)
+    from .request_manual import approved_result
+    result=approved_result(request,sale) or prepare_result(request.digital_order,request.number)
     request.encrypted_result=encrypt(result)
     request.state='completed'; request.result_status='ready'; request.revision+=1
     request.save(update_fields=['encrypted_result','state','result_status','revision','updated_at'])
     close_sale_cards(request)
+    from digital_shop.public import result_payload
     for part,text in enumerate(result['parts']):
         enqueue('customer_result',f'request:{request.pk}:customer_result:{part}',request.chat_id,
-            request=request,buyer_id=request.buyer_id,payload={'text':text,
+            request=request,buyer_id=request.buyer_id,payload={**result_payload(text),
                 'reply_parameters':{'message_id':request.original_message_id,'allow_sending_without_reply':True}},part=part)
     if request.is_retail:
         from .customer_receipts import receipt_parts

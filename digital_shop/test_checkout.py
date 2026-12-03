@@ -412,18 +412,50 @@ class CheckoutTests(ShopFixture, TestCase):
         self.assertEqual(intent.state, 'review')
         self.assertEqual(BalanceHold.objects.get().remaining, Decimal('120'))
 
-    def test_cancelled_item_is_not_a_proven_refund(self):
+    def test_supplier_cancellation_refunds_cost_and_releases_hold_without_extra_message(self):
+        from digital_sales.ingestion import expected_balance
         intent = self.claim(self.reserved())
         execution.reconcile(intent, self.response(intent, status='finished', line_status='cancelled', result={}))
-        self.assertEqual(self.supplier.balance, Decimal('900'))
-        self.assertEqual(BalanceHold.objects.get().remaining, Decimal('120'))
+        self.assertEqual(self.supplier.balance, Decimal('1000'))
+        self.assertEqual(expected_balance(self.supplier), Decimal('1000'))
+        self.assertEqual(BalanceHold.objects.get().remaining, Decimal('0'))
         from .admin_services import confirm_refund
         line = intent.lines.get()
         confirm_refund(actor=self.user, line_id=line.pk, reason='Возврат проверен по фактической операции')
         confirm_refund(actor=self.user, line_id=line.pk, reason='Повторное нажатие после проверки возврата')
         self.assertEqual(self.supplier.balance, Decimal('1000'))
+        self.assertEqual(expected_balance(self.supplier), Decimal('1000'))
         self.assertEqual(self.buyer.balance, Decimal('300'))
         self.assertEqual(BalanceHold.objects.get().remaining, Decimal('0'))
+        self.assertEqual(ResultDelivery.objects.count(), 0)
+        line.refresh_from_db()
+        self.assertEqual(line.status, 'refunded')
+        self.assertEqual(line.digital_order.state, 'cancelled')
+
+    def test_repeated_cancelled_response_does_not_refund_twice(self):
+        from digital_sales.models import BalanceMovement
+        from .models import ConfirmedRefund
+        intent = self.claim(self.reserved())
+        response = self.response(intent, status='finished', line_status='cancelled', result={})
+        execution.reconcile(intent, response)
+        execution.reconcile(self.claim(intent), response)
+        self.assertEqual(self.supplier.balance, Decimal('1000'))
+        self.assertEqual(self.buyer.balance, Decimal('300'))
+        self.assertEqual(ConfirmedRefund.objects.count(), 1)
+        self.assertEqual(BalanceMovement.objects.filter(kind='reversal').count(), 1)
+        self.assertEqual(intent.lines.get().status, 'refunded')
+
+    def test_cancellation_after_completed_sale_requires_review_instead_of_partial_refund(self):
+        from .models import ConfirmedRefund
+        intent = self.claim(self.reserved())
+        execution.reconcile(intent, self.response(intent))
+        execution.reconcile(self.claim(intent), self.response(intent, status='finished', line_status='cancelled', result={}))
+        self.assertEqual(self.supplier.balance, Decimal('900'))
+        self.assertEqual(self.buyer.balance, Decimal('180'))
+        self.assertFalse(ConfirmedRefund.objects.exists())
+        intent.refresh_from_db()
+        self.assertEqual(intent.state, 'review')
+        self.assertEqual(intent.error_category, 'cancellation_after_settlement')
 
     def test_proven_failed_order_releases_hold(self):
         intent = self.claim(self.reserved())

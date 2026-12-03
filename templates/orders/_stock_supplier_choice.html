@@ -1,0 +1,10 @@
+{% include 'price/_supplier_offers.html' with item=row.item %}
+{{ row.pricing_initial }}
+{{ row.supplier }}
+<div class="procurement-manual-price">
+  <label for="{{ row.manual_toggle.id_for_label }}">{{ row.manual_toggle }} Указать свою цену для этого поставщика</label>
+  <label for="{{ row.manual_price.id_for_label }}" data-manual-price-field {% if not row.manual_toggle.value %}hidden{% endif %}>Моя цена, AED {{ row.manual_price }}</label>
+</div>
+{% for error in row.supplier.errors %}<span class="error-text" role="status">{{ error }}</span>{% endfor %}
+{% for error in row.manual_price.errors %}<span class="error-text" role="status">{{ error }}</span>{% endfor %}
+{% for error in row.pricing_initial.errors %}<span class="error-text" role="status">{{ error }}</span>{% endfor %}

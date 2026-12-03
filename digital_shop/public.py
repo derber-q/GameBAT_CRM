@@ -3,10 +3,15 @@ from dataclasses import dataclass
 import re
 import unicodedata
 from django.core.exceptions import ValidationError
+from django.views.decorators.debug import sensitive_variables
 from digital_sales.customer_receipts import public_title
 
 PRIVATE = re.compile(r'pan[\W_]*yan|yan[\W_]*store|пан[\W_]*ян|ян[\W_]*стор|себес|закуп|наценк|поставщик|'
-    r'\b(?:cost|cogs|supplier|markup)\b|(?:pv2|ov2|qv2)_[\w-]+|https?://|www\.', re.I)
+    r'продав(?:ец|ц[ауе]|цом)|@yanptach\b|\b(?:cost|cogs|supplier|seller|markup)\b|'
+    r'(?:pv2|ov2|qv2)_[\w-]+|https?://|www\.', re.I)
+RESULT_FINANCIAL = re.compile(
+    r'\b\d[\d\s.,]*\s*(?:руб(?:\b|\.)|₽|usdt\b|aed\b|usd\b|eur\b)|@yanptach|'
+    r'^[ \t]*(?:цена|стоимость|итого|сумма|баланс|price|total|balance)[ \t]*[:=]', re.I | re.M)
 
 
 def title(value):
@@ -20,6 +25,54 @@ def checked(text):
     if len(text.encode('utf-16-le')) // 2 > 4000:
         raise ValidationError('Сообщение слишком большое. Разделите корзину.')
     return text
+
+
+@sensitive_variables()
+def result_payload(text):
+    """Оформление проверенной выдачи: отдельные разделы и нативный блок копирования.
+
+    Текст остаётся обычной строкой. Entity pre не интерпретирует HTML/Markdown
+    в паролях, а его границы считаются в UTF-16, как требует Telegram.
+    """
+    checked(text)
+    if RESULT_FINANCIAL.search(text):
+        raise ValidationError('В данных для выдачи найдены денежные суммы или контакт поставщика.')
+    heading, separator, body = text.partition('\n')
+    if not separator or body.strip() == 'Заказ выполнен.':
+        return {'text': text}
+    lines, previous = [], None
+    for line in body.split('\n'):
+        label, colon, value = line.partition(':')
+        key = label.strip().casefold()
+        section = None
+        if key == 'резервные коды':
+            section = 'codes'
+        elif key == '2fa' or key.startswith('код двух'):
+            section = '2fa'
+        elif key in ('пароль почты', 'дата рождения psn'):
+            section = 'mail'
+        elif key in ('резервная почта', 'пароль резервной почты'):
+            section = 'backup'
+        elif key in ('логин', 'почта', 'пароль', 'почта playstation', 'пароль playstation'):
+            section = 'main'
+        account = bool(re.fullmatch(r'Аккаунт(?:\s+(?:\d+|PlayStation|Xbox))?\.?', line.strip(), re.I))
+        if account:
+            section = 'main'
+        if lines and lines[-1] and (account or section and previous and section != previous):
+            lines.append('')
+        if section in ('codes', '2fa') and colon and value:
+            # Убирается один пробел-разделитель после двоеточия; сами коды не меняются.
+            line = label + ':\n' + (value[1:] if value.startswith(' ') else value)
+        lines.append(line)
+        if section:
+            previous = section
+    body = '\n'.join(lines)
+    text = checked(heading + '\n' + body)
+    if not body:
+        return {'text': text}
+    return {'text': text, 'entities': [{'type': 'pre',
+        'offset': len((heading + '\n').encode('utf-16-le')) // 2,
+        'length': len(body.encode('utf-16-le')) // 2}]}
 
 
 @dataclass(frozen=True)

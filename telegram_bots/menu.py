@@ -28,7 +28,9 @@ BUYER_BALANCE = BotFunction('digital_buyer_balance', 'Отправить бал�
     ('digital_sales.view_digital_sales', 'digital_sales.manage_digital_buyers', 'digital_sales.telegram_digital_sales'))
 SUPPLIER_BALANCE = BotFunction('digital_supplier_balance', 'Баланс у поставщика',
     ('digital_sales.view_digital_sales', 'digital_sales.view_digital_reconciliation', 'digital_sales.telegram_digital_sales'))
-FUNCTIONS = {item.code: item for item in (WHOLESALE, SUPPLIER_TEMPLATES, DIGITAL, WHOLESALE_CONTROL, DIGITAL_PRICES, BUYER_BALANCE, SUPPLIER_BALANCE)}
+# Старые идентификаторы сохраняются для безопасного ответа на уже отправленные кнопки.
+RETIRED_DIGITAL_FUNCTIONS = (DIGITAL, BUYER_BALANCE, SUPPLIER_BALANCE)
+FUNCTIONS = {item.code: item for item in (WHOLESALE, SUPPLIER_TEMPLATES, WHOLESALE_CONTROL, DIGITAL_PRICES)}
 
 
 def main_menu(user):
@@ -40,8 +42,6 @@ def main_menu(user):
 def screen_reply(reply, message, callback):
     """Добавляет навигацию к ответу; действия и проверки прав остаются в обработчиках."""
     data = callback.get('data', '') if callback else ''
-    if isinstance(data, str) and data.startswith('dbal:'):
-        return reply  # Отдельное уведомление сверки не становится главным меню.
     rows = [list(row) for row in reply.get('reply_markup', {}).get('inline_keyboard', [])]
     is_root = data == 'menu' or (not callback and message.get('text', '').split(' ', 1)[0]
                                 in ('/start', '/menu', '/help'))
@@ -52,11 +52,6 @@ def screen_reply(reply, message, callback):
                 back = SUPPLIER_TEMPLATES.code
             elif data.startswith(DIGITAL_PRICES.code + ':'):
                 back = DIGITAL_PRICES.code
-            elif data.startswith('buyerbalance:'):
-                back = BUYER_BALANCE.code
-            elif data.startswith('dg:'):
-                parts = data.split(':')
-                back = ':'.join(parts[:3]) + ':open' if len(parts) >= 4 and parts[3] in ('buyers', 'price') else DIGITAL.code
         present = {button.get('callback_data') for row in rows for button in row}
         navigation = []
         if back and back not in present:

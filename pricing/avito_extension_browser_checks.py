@@ -1,4 +1,5 @@
 """Реальное MV3-расширение в Chromium: Avito подменён локальным ответом, CRM настоящая тестовая."""
+import json
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
@@ -98,7 +99,8 @@ class AvitoExtensionBrowserChecks(StaticLiveServerTestCase):
                 discount = avito.locator('#discount-card')
                 old = discount.locator('[data-marker="old-price-value"]')
                 current = discount.locator('[data-marker="item-price-value"]')
-                expect(panel).to_have_attribute('data-version','1.7.2')
+                version = json.loads((extension / 'manifest.json').read_text(encoding='utf-8'))['version']
+                expect(panel).to_have_attribute('data-version', version)
                 # Только синтетические карточки; никаких кликов по реальным объявлениям.
                 avito.locator('.cards').evaluate('''root => root.insertAdjacentHTML('beforeend',
                     '<article data-marker="item" id="used-test"><a data-marker="item-title">PS5 Б/У, как новый</a><span data-marker="item-price-value">100 ₽</span></article>' +

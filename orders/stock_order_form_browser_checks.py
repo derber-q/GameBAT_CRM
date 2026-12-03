@@ -15,12 +15,15 @@ from .models import CustomerProcurementOrder
 from .test_stock_order_form import create_stock_form_fixture
 from .services import create_customer_procurement_order
 from .trips import create_trip
+from partners.models import Supplier
+from decimal import Decimal
 
 
 class StockOrderFormBrowserChecks(StaticLiveServerTestCase):
     @patch.dict(os.environ, {"DJANGO_ALLOW_ASYNC_UNSAFE": "true"})
     def test_trip_button_previous_quantities_and_assignment_on_two_widths(self):
         create_stock_form_fixture(self)
+        other=Supplier.objects.create(name='Без предложения',letter='B',priority=2,phone_1='2')
         self.client.force_login(self.user)
         old = create_customer_procurement_order(actor=self.user, price_list_id=self.price.pk,
             recipient='Склад прошлого рейса', comment='', purpose='stock', lines=[{
@@ -52,6 +55,12 @@ class StockOrderFormBrowserChecks(StaticLiveServerTestCase):
                 expect(page.locator('[data-stock-order-row]').filter(has=cd).locator(
                     '[data-stock-order-previous-quantity]')).to_have_text('7')
                 cd.fill('1')
+                row=page.locator('[data-stock-order-row]').filter(has=cd)
+                row.locator('[data-stock-supplier]').select_option(str(other.pk))
+                expect(row.locator('[data-stock-manual-toggle]')).to_be_checked()
+                row.locator('[data-stock-manual-price]').fill('90,125')
+                expect(row.locator('[data-stock-unit-cost]')).to_have_text('1 852,75')
+                expect(page.locator('[data-stock-order-total]')).to_have_text('1 852,75')
                 page.locator('[name="recipient"]').fill(f'Рейс форма {width}')
                 self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'), width)
                 page.screenshot(path=str(output / f'trip-form-{width}.png'), full_page=True)
@@ -60,10 +69,16 @@ class StockOrderFormBrowserChecks(StaticLiveServerTestCase):
                 page.get_by_role('link', name='Изменить состав', exact=True).click()
                 expect(page).to_have_url(self.live_server_url + url + f'?price_list={self.price.pk}')
                 expect(cd).to_have_value('1')
+                expect(row.locator('[data-stock-supplier]')).to_have_value(str(other.pk))
+                expect(row.locator('[data-stock-manual-toggle]')).to_be_checked()
+                expect(row.locator('[data-stock-manual-price]')).to_have_value('90.125')
                 page.get_by_role('button', name='Проверить и показать состав', exact=True).click()
                 page.get_by_role('button', name='Создать заказ', exact=True).click()
                 order = CustomerProcurementOrder.objects.get(recipient=f'Рейс форма {width}')
                 self.assertEqual(order.trip_id, target.pk)
+                item=order.items.get(cd=self.cd)
+                self.assertEqual(item.selected_supplier_id,other.pk)
+                self.assertEqual(item.prepayment_unit_price,Decimal('1852.75'))
                 self.assertEqual(errors, [])
                 context.close()
             browser.close()

@@ -48,6 +48,69 @@ class FinanceTests(TestCase):
         self.assertEqual(self.supplier.balance, Decimal('12521'))
         self.assertFalse(cancel_sale(actor=self.user, sale_id=sale.pk, comment='Повтор').cancelled)
 
+    def test_cancelled_purchase_is_returned_in_supplier_reconciliation_once(self):
+        from .ingestion import expected_balance
+        sale = self.sale()
+        services.complete_sale(actor=self.user, sale_id=sale.pk)
+        cancel_sale(actor=self.user, sale_id=sale.pk, comment='Возврат')
+        cancel_sale(actor=self.user, sale_id=sale.pk, comment='Повтор')
+        self.assertEqual(expected_balance(self.supplier), Decimal('12521'))
+        self.assertEqual(self.supplier.balance, Decimal('12521'))
+
+    def test_cancelled_unpaid_sale_releases_purchase_without_posting_money(self):
+        from .ingestion import expected_balance
+        sale = self.sale()
+        before = BalanceMovement.objects.count()
+        cancel_sale(actor=self.user, sale_id=sale.pk, comment='Отмена до оплаты')
+        self.assertEqual(expected_balance(self.supplier), Decimal('12521'))
+        self.assertEqual(BalanceMovement.objects.count(), before)
+
+    def test_reversing_topup_preserves_original_and_changes_reconciliation(self):
+        from .ingestion import expected_balance
+        from .reconciliation import credit_total, card, has_topup_button
+        from .models import BalanceObservation, SupplierMessage
+        from django.utils import timezone
+        movement = services.move_balance(actor=self.user, supplier_id=self.supplier.pk,
+            amount='83', kind='topup', reason='Ошибочное поступление')
+        message = SupplierMessage.objects.create(supplier=self.supplier, chat_id=-123, message_id=1,
+            kind='balance', occurred_at=timezone.now(), encrypted_payload='unused', fingerprint='synthetic',
+            parsed={'topup_receipt': True})
+        observation = BalanceObservation.objects.create(supplier=self.supplier, message=message,
+            balance='12604', expected='12521', difference='83', topup_movement=movement,
+            resolved_at=timezone.now(), resolution='Внесены +83.00')
+        reversal = services.reverse_balance_movement(actor=self.user, movement_id=movement.pk,
+            reason='Отмена ошибочного поступления')
+        repeated = services.reverse_balance_movement(actor=self.user, movement_id=movement.pk,
+            reason='Повторное нажатие')
+        self.assertEqual(repeated.pk, reversal.pk)
+        self.assertEqual(reversal.delta, Decimal('-83'))
+        movement.refresh_from_db()
+        self.assertEqual(movement.delta, Decimal('83'))
+        self.assertEqual(credit_total(self.supplier), Decimal('12521'))
+        self.assertEqual(expected_balance(self.supplier), Decimal('12521'))
+        self.assertEqual(self.supplier.balance, Decimal('12521'))
+        observation.refresh_from_db()
+        self.assertIn('отменено сторно', observation.resolution)
+        self.assertIn('отменено сторно', card(observation)['text'])
+        self.assertFalse(has_topup_button(card(observation)))
+
+    def test_balance_reversal_requires_rights_and_cannot_reverse_sale_or_reversal(self):
+        from .models import AuditEvent
+        movement = services.move_balance(actor=self.user, supplier_id=self.supplier.pk,
+            amount='83', kind='topup', reason='Ошибочное поступление')
+        employee = get_user_model().objects.create_user(username='no-reversal-permission')
+        with self.assertRaises(PermissionDenied):
+            services.reverse_balance_movement(actor=employee, movement_id=movement.pk, reason='Отмена')
+        reversal = services.reverse_balance_movement(actor=self.user, movement_id=movement.pk, reason='Отмена')
+        with self.assertRaises(ValidationError):
+            services.reverse_balance_movement(actor=self.user, movement_id=reversal.pk, reason='Отмена')
+        sale = self.sale()
+        services.complete_sale(actor=self.user, sale_id=sale.pk)
+        charge = BalanceMovement.objects.get(sale=sale, supplier=self.supplier, kind='sale')
+        with self.assertRaises(ValidationError):
+            services.reverse_balance_movement(actor=self.user, movement_id=charge.pk, reason='Обход отмены')
+        self.assertEqual(AuditEvent.objects.filter(kind='balance_reversed').count(), 1)
+
     def test_completion_allows_negative_balances_and_cancellation_restores_them(self):
         sale = self.sale(price='10001', items=[{'name': 'Synthetic', 'cost': '13000'}])
         completed = services.complete_sale(actor=self.user, sale_id=sale.pk)

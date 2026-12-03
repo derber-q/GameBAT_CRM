@@ -2,7 +2,7 @@
 {% load static %}
 {% block title %}Новое наименование · ReSOURCE{% endblock %}
 {% block body_class %}responsive-crm-page nomenclature-options-page{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/product-options.css' %}?v=20261031-1"><script src="{% static 'js/barcode-formset.js' %}?v=20261031-1" defer></script><script src="{% static 'js/product-options.js' %}?v=20261031-1" defer></script>{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/product-options.css' %}?v=20261124-1"><script src="{% static 'js/barcode-formset.js' %}?v=20261031-1" defer></script><script src="{% static 'js/product-options.js' %}?v=20261031-1" defer></script>{% endblock %}
 {% block content %}
 <div class="page-heading">
   <div><p class="eyebrow">Номенклатура</p><h1>Новое наименование</h1><p class="muted">Создаётся только карточка товара. Остаток и себестоимость появятся после прихода.</p></div>
@@ -23,9 +23,9 @@
   <input type="hidden" name="product_kind" value="{{ product_kind }}">
   <div class="section-heading section-heading-plain"><div><h2>Карточка {{ product_kind_label }}</h2></div></div>
   {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
-  <div class="product-form-grid">
-    {% for field in form %}{% if field.name != 'newness_months' and field.name != 'newness_custom_months' and field.name != 'excluded_suppliers' %}{% include "nomenclature/_field.html" with field=field %}{% endif %}{% endfor %}
-  </div>
+  {% for section in form_sections %}{% if section.fields %}
+  <section class="product-form-section"><h2>{{ section.title }}</h2><div class="product-form-grid {% if section.layout %}product-form-grid-{{ section.layout }}{% endif %}">{% for field in section.fields %}{% include "nomenclature/_field.html" with field=field %}{% endfor %}</div></section>
+  {% endif %}{% endfor %}
   {% include "nomenclature/_product_options.html" %}
   {% include "nomenclature/_barcode_formset.html" with barcode_editable=True %}
   <p class="muted creation-system-note">Складской остаток: 0 · Средняя себестоимость: 0,00 ₽. Эти значения нельзя вводить вручную.</p>

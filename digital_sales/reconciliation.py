@@ -12,6 +12,7 @@ from .models import (AuditEvent, BalanceObservation, DigitalOrder, Notification,
                      Supplier, SupplierMessage, SupplierPurchase)
 from .parser import money
 from .services import move_balance, record_id, require
+from .supplier_accounting import credit_total, purchase_total
 
 
 def receipt_details(observation):
@@ -43,11 +44,6 @@ def standalone(observation):
             Q(order__isnull=False) | ~Q(kind='balance')).exists())
 
 
-def credit_total(supplier, **filters):
-    return supplier.movements.exclude(kind__in=['sale', 'reversal']).filter(**filters).aggregate(
-        value=Sum('delta'))['value'] or Decimal(0)
-
-
 def _unaccounted_topup(observation, *, ignore_later_receipts=False):
     """Закупки после снимка не уменьшают прежнее пополнение; новые внесения уменьшают.
 
@@ -65,9 +61,7 @@ def _unaccounted_topup(observation, *, ignore_later_receipts=False):
     if credits is None or purchases is None:
         credits = credit_total(observation.supplier, created_at__lte=observation.message.received_at)
         purchases = credits - observation.expected
-    accounted = SupplierPurchase.objects.filter(order__supplier=observation.supplier,
-        superseded_by__isnull=True, occurred_at__lte=observation.message.occurred_at).aggregate(
-            value=Sum('amount'))['value'] or Decimal(0)
+    accounted = purchase_total(observation.supplier, occurred_at__lte=observation.message.occurred_at)
     incomplete_orders = DigitalOrder.objects.filter(supplier=observation.supplier,
         ignored_at__isnull=True,
         messages__kind='checklist', messages__occurred_at__lte=observation.message.occurred_at).filter(
@@ -81,6 +75,7 @@ def _unaccounted_topup(observation, *, ignore_later_receipts=False):
         # Подтверждение более поздней квитанции не погашает более раннюю.
         # Ручные внесения и общая сверка, напротив, должны уменьшать её остаток.
         later_receipts = observation.supplier.observations.filter(topup_movement__isnull=False,
+            topup_movement__reversal__isnull=True,
             topup_movement__created_at__gt=observation.message.received_at).filter(
                 Q(message__occurred_at__gt=observation.message.occurred_at) |
                 Q(message__occurred_at=observation.message.occurred_at, pk__gt=observation.pk))
@@ -168,6 +163,12 @@ def apply_topup(*, actor, observation_id, displayed_amount):
 def card(observation):
     from .presentation import balance_amount
     receipt = receipt_details(observation)
+    debit = bool(receipt and receipt.get('topup_amount') and money(receipt['topup_amount']) < 0)
+    if debit:
+        text = f'💸 Списание баланса поставщика: {observation.supplier.name}\nСообщено:\n{balance_amount(observation.balance)}\n'
+        if observation.topup_movement_id:
+            return {'text':text + f'✅ Списание учтено: {observation.topup_movement.delta:.2f} ₽.'}
+        return {'text':text + (observation.resolution or 'Списание ожидает автоматической проверки; повторное ручное пополнение не требуется.')}
     text = ((f'💳 Пополнение баланса поставщика: {observation.supplier.name}\n' if receipt else
              f'Сверка баланса поставщика: {observation.supplier.name}\n') +
             f'Сообщено:\n{balance_amount(observation.balance)}\n')
@@ -176,6 +177,8 @@ def card(observation):
     if observation.expected is not None and observation.difference is not None:
         text += f'По учёту на момент сообщения:\n{balance_amount(observation.expected)}\nРазница:\n{balance_amount(observation.difference)}\n'
     if observation.topup_movement_id:
+        if hasattr(observation.topup_movement, 'reversal'):
+            return {'text': text + '↩️ Ошибочное поступление отменено сторно.'}
         return {'text': text + f'✅ Поступление выполнено: +{observation.topup_movement.delta:.2f} ₽.'}
     if observation.resolved_at:
         return {'text': text + 'Сверка завершена: ' + observation.resolution}

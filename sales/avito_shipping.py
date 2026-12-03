@@ -66,7 +66,7 @@ def request_label(*, actor, data):
     from .models import MarketPrintJob, SaleLabelPrintJob
     if MarketPrintJob.objects.filter(request_id=key).exists() or SaleLabelPrintJob.objects.filter(request_id=key).exists():
         raise ValidationError('Ключ уже принадлежит другому заданию печати.')
-    order = prepare_order(data['order'], actor)
+    order = prepare_order(data['order'], actor, preview=True)
     existing = AvitoShippingPrintJob.objects.filter(request_id=key).first()
     if existing:
         if existing.order_id != order.pk or existing.actor_id != actor.pk:

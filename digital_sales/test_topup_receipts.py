@@ -30,11 +30,20 @@ class ReceiptParserTests(SimpleTestCase):
         parsed = parse('Баланс: 100 руб\n' + receipt('244','344'))
         self.assertEqual(parsed['balance'], '344.00')
 
-    def test_pending_negative_ambiguous_or_missing_balance_cannot_be_confirmed(self):
-        for text in (receipt()+'\nСтатус: ожидается', receipt('-244'), receipt().replace('Новый баланс:', 'Остаток:'),
+    def test_pending_ambiguous_or_missing_balance_cannot_be_confirmed(self):
+        for text in (receipt()+'\nСтатус: ожидается', receipt('0'), receipt().replace('Новый баланс:', 'Остаток:'),
                      receipt()+'\nСумма: 300 руб', receipt('999999999999999999999')):
             with self.subTest(text=text):
                 self.assertTrue(parse(text)['topup_issues'])
+
+    def test_explicit_debit_and_negative_receipt_keep_signed_amount(self):
+        for text in (receipt('-244','-100'), receipt('244','-100').replace('Пополнение баланса','Списание средств'),
+                     receipt('244','-100').replace('Пополнение баланса','Списание со счёта')):
+            with self.subTest(text=text):
+                parsed=parse(text)
+                self.assertEqual(parsed['topup_amount'],'-244.00')
+                self.assertEqual(parsed['topup_issues'],[])
+                self.assertEqual(parsed['receipt_direction'],'debit')
 
     def test_request_to_pay_and_price_publication_are_not_topup_receipts(self):
         for text in ('Пополните баланс на 244 руб', 'Как пополнить баланс? Сумма: 244 руб',
@@ -44,28 +53,16 @@ class ReceiptParserTests(SimpleTestCase):
 
 
 class ReceiptAccountingTests(TestCase):
-    def test_delivery_contains_direct_topup_button_and_click_credits_once(self):
-        import uuid
-        from datetime import timedelta
-        from unittest.mock import Mock
+    def test_receipt_is_kept_without_delivery_to_retired_crm_bot(self):
         from telegram_bots.models import StaffBot,StaffBotAccess
-        from .delivery import deliver_one
-        from .reconciliation import handle
+        from .models import Notification,BalanceMovement
+        bot = StaffBot.objects.create(enabled=True)
+        StaffBotAccess.objects.create(bot=bot,user=self.owner,allowed=True,telegram_user_id=123)
         self.ingest('Баланс: 11418 руб')
-        owner=uuid.uuid4()
-        bot=StaffBot.objects.create(enabled=True,lease_owner=owner,lease_until=timezone.now()+timedelta(minutes=3))
-        access=StaffBotAccess.objects.create(bot=bot,user=self.owner,allowed=True,telegram_user_id=123)
-        observation=self.ingest(receipt())
-        client=Mock(); client.message.return_value={'message_id':12345}
-        self.assertTrue(deliver_one(client,bot_id=bot.pk,owner=owner))
-        button=client.message.call_args.args[2]['inline_keyboard'][0][0]
-        self.assertEqual(button['text'],'Пополнить баланс +244.00 ₽')
-        before=self.supplier.balance
-        self.assertEqual(before,Decimal('11418'))
-        handle(access,self.owner,{'data':button['callback_data']})
-        handle(access,self.owner,{'data':button['callback_data']})
-        self.assertEqual(self.supplier.balance,before+Decimal('244'))
-        self.assertEqual(BalanceMovement.objects.filter(kind='topup').count(),1)
+        observation = self.ingest(receipt())
+        self.assertIsNotNone(observation)
+        self.assertFalse(Notification.objects.exists())
+        self.assertFalse(BalanceMovement.objects.filter(kind='topup').exists())
 
     def test_manual_corrections_show_review_action_without_second_credit(self):
         from .reconciliation import handle,remind_pending_topups
@@ -98,27 +95,21 @@ class ReceiptAccountingTests(TestCase):
         self.assertNotIn('reply_markup',reply)
         self.assertFalse(BalanceMovement.objects.filter(kind='topup').exists())
 
-    def test_pending_receipt_is_reminded_after_each_interaction_until_confirmation(self):
+    def test_pending_receipt_does_not_remind_crm_bot_but_can_be_accounted_by_service(self):
         from telegram_bots.models import StaffBot,StaffBotAccess
         from .models import Notification
         from .reconciliation import remind_pending_topups
-        from .notifications import notification_allowed
-        bot=StaffBot.objects.create(enabled=True)
-        access=StaffBotAccess.objects.create(bot=bot,user=self.owner,allowed=True,telegram_user_id=123)
+        bot = StaffBot.objects.create(enabled=True)
+        StaffBotAccess.objects.create(bot=bot,user=self.owner,allowed=True,telegram_user_id=123)
         self.ingest('Баланс: 11418 руб')
-        observation=self.ingest(receipt())
-        before=self.supplier.balance
-        self.assertEqual(remind_pending_topups(bot_id=bot.pk,chat_id=123,update_id=100),1)
-        self.assertEqual(remind_pending_topups(bot_id=bot.pk,chat_id=123,update_id=100),0)
-        self.assertEqual(remind_pending_topups(bot_id=bot.pk,chat_id=123,update_id=101),1)
-        notices=Notification.objects.filter(access=access,event_key__contains=':reminder:')
-        self.assertEqual(notices.filter(state='queued').count(),1)
+        observation = self.ingest(receipt())
+        before = self.supplier.balance
+        for update_id in (100,100,101):
+            self.assertEqual(remind_pending_topups(bot_id=bot.pk,chat_id=123,update_id=update_id),0)
+        self.assertFalse(Notification.objects.exists())
         self.assertEqual(self.supplier.balance,before)
-        current=notices.get(state='queued')
-        self.assertTrue(notification_allowed(current))
         apply_topup(actor=self.owner,observation_id=observation.pk,displayed_amount='244')
-        self.assertFalse(notification_allowed(current))
-        self.assertEqual(remind_pending_topups(bot_id=bot.pk,chat_id=123,update_id=102),0)
+        self.assertEqual(self.supplier.balance,before+Decimal('244'))
 
     def setUp(self):
         self.cipher = patch('digital_sales.crypto.cipher',return_value=Fernet(Fernet.generate_key()))

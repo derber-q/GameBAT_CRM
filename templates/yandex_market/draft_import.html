@@ -1,0 +1,21 @@
+{% extends 'yandex_market/base.html' %}
+{% block heading %}Проверка результата AI · {{ item.draft.product.name }}{% endblock %}
+{% block market_content %}
+<section class="panel"><p>Черновик ревизии {{ item.revision }} · категория {{ item.draft.category_id|default:'не выбрана' }}. Архив не публикует товар и не меняет цены.</p>
+{% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+<div class="table-scroll"><table><thead><tr><th>Поле</th><th>Было в CRM</th><th>Предложено AI</th></tr></thead><tbody>{% for row in comparisons %}<tr><td>{{ row.label }}</td><td>{{ row.before|linebreaksbr }}</td><td>{{ row.after|linebreaksbr }}</td></tr>{% endfor %}<tr><td>Характеристики</td><td>{{ item.draft.parameters }}</td><td>{{ proposal.card.parameterValues }}</td></tr></tbody></table></div>
+<h2>Источники и замечания</h2>
+{% for source in proposal.sources.sources %}<p>{{ source.applies_to }} · {{ source.title }} · {% if source.checked %}AI заявил проверку{% else %}не проверен{% endif %}: <a href="{{ source.page_url }}" target="_blank" rel="noopener noreferrer">{{ source.page_url }}</a> {{ source.note }}</p>{% empty %}<p>Источники не предоставлены; проверьте факты вручную.</p>{% endfor %}
+<p>Противоречия: {{ proposal.sources.conflicts|default:'нет сведений' }}</p><p>Права: {{ proposal.sources.rights_notes|default:'нет сведений' }}</p><p>Требует проверки: {{ proposal.card.review_required|default:'нет сведений' }}</p><p>Внешние кандидаты (не скачиваются): {{ proposal.card.external_media_candidates|default:'нет' }}</p>
+</section>
+<form method="post" class="panel stacked-form">{% csrf_token %}{{ form.revision }}{{ form.non_field_errors }}
+  <h2>Выберите и исправьте изменения</h2>
+  <fieldset><legend>Какие поля принять</legend>{% for row in comparisons %}<label><input type="checkbox" name="accept" value="{{ row.key }}" {% if row.key in accepted_fields %}checked{% endif %}> {{ row.label }}</label>{% endfor %}<label><input type="checkbox" name="accept" value="parameters" {% if "parameters" in accepted_fields %}checked{% endif %}> Характеристики</label><label><input type="checkbox" name="accept" value="images" {% if "images" in accepted_fields %}checked{% endif %}> Заменить набор фотографий выбранными ниже</label></fieldset>
+  <p class="muted">Отмеченные поля будут заменены значениями из редактора. Остальные сохранят прежние значения. Категория архива должна совпадать с выбранной в CRM.</p>
+  <div class="product-form-grid">{% for field in form.visible_fields %}{% include 'nomenclature/_field.html' with field=field %}{% endfor %}</div>
+  <h2>Предлагаемые изображения</h2>
+  <p>Ранее выбранные фотографии: {% for image in item.draft.images.all %}{% if image.active %}<a href="{% url 'yandex_market:draft_image' image.pk %}" target="_blank" rel="noopener noreferrer">Фото {{ image.pk }}</a> {% endif %}{% empty %}нет{% endfor %}. Меньший номер нового набора станет главным.</p>
+  <div class="ym-media">{% for image in preview_images %}<figure><img src="{% url 'yandex_market:draft_import_image' item.pk image.index %}" alt="Предложенное изображение {{ forloop.counter }}"><figcaption>{{ image.path }}</figcaption><label><input type="checkbox" name="selected_image" value="{{ image.index }}" {% if image.selected %}checked{% endif %}> Принять изображение</label><label>Порядок<input type="number" name="position_{{ image.index }}" min="1" value="{{ image.position }}"></label>{% if image.requires_rights %}<label><input type="checkbox" name="rights" value="{{ image.index }}" {% if image.rights_confirmed %}checked{% endif %}> Проверил права коммерческого использования (заявление AI само по себе не подтверждает права)</label>{% endif %}</figure>{% empty %}<p>Изображений нет.</p>{% endfor %}</div>
+  <label><input type="checkbox" name="confirm" value="yes" required> Проверил факты, категорию, характеристики, порядок фотографий и выбранные изменения; разрешаю загрузить выбранные фото на Диск и открыть их по ссылке для Маркета</label><button class="button">Сохранить выбранное в черновик</button>
+</form>
+{% endblock %}

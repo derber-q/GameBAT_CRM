@@ -7,6 +7,8 @@ from django.db import models
 class AvitoBrowserOrder(models.Model):
     external_id = models.CharField(max_length=64, unique=True)
     titles = models.JSONField(default=list)
+    items = models.JSONField(default=list, blank=True)
+    expected_count = models.PositiveIntegerField(null=True, blank=True)
     carrier = models.CharField(max_length=100, blank=True)
     displayed_amount = models.DecimalField(max_digits=20, decimal_places=2, null=True)
     sale = models.OneToOneField('sales.Sale', on_delete=models.PROTECT, null=True, related_name='avito_browser_order')

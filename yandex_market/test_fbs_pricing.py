@@ -288,6 +288,7 @@ class FBSIntegrationTests(TestCase):
         connection = OfferConnection.objects.create(integration=self.integration, remote_offer=remote, cd=self.product,
             category_id=50, is_new=True,
             content={"name": "Новая игра", "description": "Описание игры", "vendor": "Издатель", "pictures": ["https://example.com/game.jpg"],
+                     "commodityCodes": [{"type": "CUSTOMS_COMMODITY_CODE", "code": "9504500000"}],
                      "weightDimensions": {"length": 90, "width": 90, "height": 90}}, dirty_fields=["weightDimensions"])
         payload = build_content(connection)["weightDimensions"]
         self.assertEqual(payload, {"length": 17, "width": 13, "height": 2, "weight": Decimal("0.14")})

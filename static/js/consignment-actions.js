@@ -1,6 +1,29 @@
-/* ReSOURCE: Действия конкретной партии stock_id, вознаграждение/возврат/продажа и защита повторной отправки. */
+/* ReSOURCE: объединённые строки с сохранением исходных партий и защитой повторов. */
 (() => {
   'use strict';
+  function updatePlatform(row, result) {
+    if (!result.platform_html) return false;
+    const platform = row.closest('.consignment-platform');
+    if (!platform) return false;
+    const position = window.scrollY;
+    const collapsed = Array.from(platform.querySelectorAll('[data-collapse-toggle]'))
+      .filter(button => button.getAttribute('aria-expanded') === 'false')
+      .map(button => button.getAttribute('aria-controls'));
+    const holder = document.createElement('template');
+    holder.innerHTML = result.platform_html.trim();
+    const replacement = holder.content.firstElementChild;
+    if (!replacement) return false;
+    replacement.querySelectorAll('[data-collapse-toggle]').forEach(button => {
+      if (!collapsed.includes(button.getAttribute('aria-controls'))) return;
+      button.setAttribute('aria-expanded', 'false');
+      const content = replacement.querySelector('[id="' + button.getAttribute('aria-controls') + '"]');
+      if (content) content.hidden = true;
+    });
+    platform.replaceWith(replacement);
+    window.GameBAT?.attachCollapseControls?.();
+    window.scrollTo({top: position, behavior: 'instant'});
+    return true;
+  }
   document.addEventListener('submit', async event => {
     const form = event.target.closest('.inline-reward-form');
     if (!form) return;
@@ -18,7 +41,7 @@
       const result = await response.json();
       if (!response.ok || !result.success) throw new Error(result.message || 'Не удалось сохранить.');
       const position = window.scrollY;
-      if (result.row_html) row.outerHTML = result.row_html;
+      if (!updatePlatform(row, result) && result.row_html) row.outerHTML = result.row_html;
       window.scrollTo({top:position, behavior:'instant'});
       message.textContent = result.message;
     } catch (error) { message.textContent = error.message; }
@@ -67,6 +90,7 @@
     const {row, action} = pending; pending = null;
     const data = new FormData(form);
     data.set('action', action); data.set('token', row.dataset.token); data.set('confirmed', '1');
+    data.set('return_to', window.location.pathname + window.location.search);
     dialog.close();
     row.querySelectorAll('[data-consignment-action]').forEach((button) => {button.disabled = true;});
     message.textContent = `${row.dataset.name}: выполнение…`;
@@ -74,7 +98,7 @@
       const response = await fetch(row.dataset.actionUrl, {method: 'POST', body: data, credentials: 'same-origin', headers: {'Accept': 'application/json'}});
       if (!(response.headers.get('content-type') || '').includes('application/json')) throw new Error('Не удалось подтвердить результат. Обновите список перед повтором.');
       const result = await response.json();
-      if (typeof result.row_html === 'string') {
+      if (!updatePlatform(row, result) && typeof result.row_html === 'string') {
         const group = row.closest('.consignment-product-group');
         const platform = row.closest('.consignment-platform');
         if (result.row_html) row.outerHTML = result.row_html;

@@ -5,6 +5,19 @@
 .nomenclature-options-page [data-newness-custom-wrap][hidden] { display: none; }
 .nomenclature-options-page #id_excluded_suppliers { display: grid; gap: 8px; }
 .procurement-options-page .heading-actions { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.nomenclature-options-page .product-field-wide { grid-column: 1 / -1; }
+.nomenclature-options-page .product-form-section h2 { margin-bottom: 1rem; }
+.nomenclature-options-page .product-form-grid-dimensions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.nomenclature-options-page .ym-draft-form input,
+.nomenclature-options-page .ym-draft-form select,
+.nomenclature-options-page .ym-draft-form textarea { max-width: 100%; min-width: 0; width: 100%; }
+.nomenclature-options-page .ym-draft-form input[type="checkbox"] { width: auto; }
+.nomenclature-options-page .ym-draft-category { display: grid; gap: .75rem; margin-block: 1rem; }
+.nomenclature-options-page .ym-draft-category select { width: 100%; min-width: 0; }
+.nomenclature-options-page .ym-media figure { min-width: 0; max-width: 18rem; margin: 0; display: grid; gap: .5rem; align-content: start; }
+.nomenclature-options-page .ym-media img { width: 100%; height: 12rem; object-fit: contain; }
+.nomenclature-options-page .ym-actions { align-items: start; gap: 1rem; }
+.nomenclature-options-page .section-heading-meta { flex-wrap: wrap; }
 @media (max-width: 700px) {
   .nomenclature-options-page .product-form-grid { grid-template-columns: minmax(0, 1fr); }
   .nomenclature-options-page .barcode-form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }

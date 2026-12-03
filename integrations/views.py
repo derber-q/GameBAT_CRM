@@ -404,11 +404,18 @@ def product_profile_save(request, product_kind, pk):
         try:
             update_profile(profile=profile, data=form.cleaned_data, actor=request.user)
         except (ValidationError, AvitoAPIError) as exc:
-            messages.error(request, _error_text(exc))
+            form.add_error(None, _error_text(exc))
         else:
             messages.success(request, "Настройки Avito сохранены; синхронизация поставлена в очередь.")
-    else:
-        messages.error(request, "Проверьте поля Avito: " + " ".join(sum(form.errors.values(), [])))
+    if form.errors:
+        if not request.user.has_perm("catalog.view_nomenclature"):
+            return render(request, "integrations/product_form_error.html", {"form": form, "product_kind": product_kind, "product": product}, status=400)
+        from catalog.nomenclature_forms import CDCardForm, TechCardForm
+        from catalog.nomenclature_views import _render_detail
+        form_class = CDCardForm if product_kind == "cd" else TechCardForm
+        return _render_detail(request, product=product, product_kind=product_kind,
+            form=form_class(instance=product, user=request.user),
+            avito_override={"avito_profile_form": form, "avito_opened": True}, response_status=400)
     return redirect(f"nomenclature:{product_kind}_detail", pk=product.pk)
 
 
@@ -427,7 +434,7 @@ def product_photo_add(request, product_kind, pk):
         messages.success(request, "Фотография добавлена.")
     else:
         messages.error(request, " ".join(sum(form.errors.values(), [])))
-    return redirect(f"nomenclature:{product_kind}_detail", pk=product.pk)
+    return redirect(reverse(f"nomenclature:{product_kind}_detail", args=[product.pk]) + "?avito_open=1#avito")
 
 
 @require_POST

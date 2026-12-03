@@ -34,7 +34,7 @@ class IgnoredIncomingTests(TestCase):
     def ignore(self, order):
         return ignore_incoming_order(actor=self.owner, order_id=order.pk, revision=order.revision)
 
-    def test_ignore_preserves_purchase_and_balances_and_is_idempotent(self):
+    def test_ignore_preserves_history_and_releases_supplier_purchase_once(self):
         order = accept_update(self.event(checklist()))
         before = self.supplier.balance, expected_balance(self.supplier), BalanceMovement.objects.count()
         old_revision = order.revision
@@ -45,7 +45,9 @@ class IgnoredIncomingTests(TestCase):
         self.assertIsNotNone(ignored.ignored_at)
         self.assertEqual(ignored.ignored_by_id, self.owner.pk)
         self.assertEqual(SupplierPurchase.objects.get(order=order).amount, Decimal('844'))
-        self.assertEqual(before, (self.supplier.balance, expected_balance(self.supplier), BalanceMovement.objects.count()))
+        self.assertEqual(before[0], self.supplier.balance)
+        self.assertEqual(before[1] + Decimal('844'), expected_balance(self.supplier))
+        self.assertEqual(before[2], BalanceMovement.objects.count())
         self.assertEqual(AuditEvent.objects.filter(order=order, kind='incoming_order_ignored').count(), 1)
         self.assertEqual(card(ignored)['reply_markup']['inline_keyboard'], [])
 
@@ -66,6 +68,16 @@ class IgnoredIncomingTests(TestCase):
         self.assertEqual(DigitalOrder.objects.count(), 1)
         self.assertEqual(BalanceObservation.objects.count(), observation_count)
         self.assertTrue(order.references.filter(number='7001').exists())
+
+    def test_balance_after_cancellation_is_not_offered_as_another_topup(self):
+        from .reconciliation import card, has_topup_button
+        order = accept_update(self.event(checklist()))
+        self.ignore(order)
+        accept_update(self.event('Баланс: 12521 руб'))
+        observation = BalanceObservation.objects.order_by('-pk').first()
+        self.assertEqual(observation.expected, Decimal('12521'))
+        self.assertEqual(observation.difference, 0)
+        self.assertFalse(has_topup_button(card(observation)))
 
     def test_balance_reply_to_ignored_order_is_not_a_new_topup_notice(self):
         order = self.ignore(accept_update(self.event(checklist())))

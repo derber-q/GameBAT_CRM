@@ -32,6 +32,8 @@ def ask_retail_price(request,prompt,key,*,kind='customer_price_prompt'):
 
 @sensitive_variables()
 def private(source,sender,callback,update_id):
+    from .request_manual_bot import handle as handle_manual
+    if handle_manual(source,sender,callback,update_id):return True
     chat_id=source['chat']['id']
     text=source.get('text','') if not callback else ''
     data=callback.get('data','') if callback else ''
@@ -162,6 +164,8 @@ def ingest(update):
     binding=BuyerBalanceChat.objects.select_related('buyer').filter(pk=chat['id']).filter(Q(buyer__isnull=False)|Q(is_retail=True)).first()
     if not binding: return False
     text=source.get('text')
+    # Telegram присылает текст сообщения с изображением в caption. Медиа не пересылаем.
+    if not isinstance(text,str):text=source.get('caption')
     if not isinstance(text,str): return False
     command=text.strip().split(' ',1)[0]
     addressed=command.split('@',1)[1] if '@' in command else ''
@@ -194,12 +198,16 @@ def ingest(update):
         existing.encrypted_text=encrypt({'text':text}); existing.fingerprint=fingerprint; existing.revision+=1
         if existing.state not in ('review','completed','awaiting_price'): existing.state='changed'
         outgoing=CustomerRequestMessage.objects.filter(request=existing,kind='supplier_order',state='queued').first()
+        automatic=bool(outgoing and decrypt(outgoing.encrypted_payload).get(service.AUTOMATIC_SEND_KEY) is True)
         if outgoing and not outgoing.message_id:
             outgoing.state='revoked'; outgoing.save(update_fields=['state'])
             existing.state='review'
         existing.save()
         CustomerRequestRevision.objects.get_or_create(request=existing,fingerprint=fingerprint,defaults={'encrypted_text':existing.encrypted_text})
-        service.notify_staff(existing)
+        if automatic:
+            service.send_automatically(existing.pk,existing.revision)
+        else:
+            service.notify_staff(existing)
         return True
     if update.get('edited_message'): return False
     prompt=CustomerRequestPrompt.objects.select_for_update().filter(chat=binding,sender_id=sender['id'],active=True,expires_at__gt=timezone.now()).first()
@@ -236,7 +244,7 @@ def ingest(update):
             payload={'text':f'Заказ №{request.number} принят на обработку.\nКонечная цена для покупателя: {price:.2f} ₽',
                 'reply_parameters':{'message_id':request.original_message_id,'allow_sending_without_reply':True}})
         AuditEvent.objects.create(kind='request_final_price_received',detail=f'request={request.pk}; message={source["message_id"]}')
-        service.notify_staff(request)
+        service.send_automatically(request.pk,request.revision)
         return True
     if not text.strip() or len(text.encode('utf-16-le'))//2>3800:
         service.enqueue('notice',f'request:too_long:{update["update_id"]}',chat['id'],buyer_id=binding.buyer_id,
@@ -259,5 +267,8 @@ def ingest(update):
         service.enqueue('customer_ack',f'request:{request.pk}:ack',chat['id'],request=request,buyer_id=binding.buyer_id,
             payload={'text':f'Заказ №{request.number} принят.', 'reply_parameters':{'message_id':source['message_id'],'allow_sending_without_reply':True}})
     AuditEvent.objects.create(kind='customer_request_received',detail=f'request={request.pk}; buyer={request.buyer_id}')
-    service.notify_staff(request)
+    if binding.is_retail:
+        service.notify_staff(request)
+    else:
+        service.send_automatically(request.pk,request.revision)
     return True

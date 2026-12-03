@@ -96,6 +96,10 @@ def reconcile(integration, client):
 
 
 def process(job):
+    if job.kind == "disk_media":
+        from .disk_media import prepare_draft_images
+        prepare_draft_images(job)
+        return
     integration = job.integration
     client = YandexMarketClient(integration, job=job)
     payload = job.payload
@@ -183,7 +187,7 @@ def process_one_job():
         return False
     error, retry, delay = "", False, 0
     try:
-        if not job.integration.enabled and job.kind not in {"catalog", "label"}:
+        if not job.integration.enabled and job.kind not in {"catalog", "label", "disk_media"}:
             raise ValidationError("Фоновый обмен выключен. Включите его в настройках и повторите задачу.")
         process(job)
     except MarketError as exc:

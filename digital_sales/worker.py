@@ -1,5 +1,6 @@
 """Независимый пассивный получатель с арендой, остановкой и фиксированным transport."""
 import base64
+import logging
 from datetime import timedelta
 from html import escape
 import re
@@ -21,6 +22,17 @@ from .ingestion import accept_update, _refresh
 MAX_FILE = 5 * 1024 * 1024
 ACCESS_CHECK_SECONDS = 60
 ACCESS_ERRORS = frozenset(('supplier_chat_access', 'supplier_chat_privacy'))
+logger=logging.getLogger('gamebat.business')
+
+
+def background_step(name,callback):
+    """Сбой вспомогательного API не отключает приём Telegram-команд и их ответы."""
+    try:
+        return callback()
+    except (TelegramError,ImproperlyConfigured,ValidationError) as error:
+        logger.warning('digital_background_failed step=%s category=%s',name,
+                       getattr(error,'category',type(error).__name__))
+        return False
 
 
 class SupplierClient(TelegramClient):
@@ -104,6 +116,10 @@ def download_one(client, owner):
                 order.review_reason = ''
                 order.save(update_fields=['review_reason'])
                 _refresh(order)
+            # Файл мог сохраниться уже после готовности поставщика. Обновляем
+            # результат заявки и кнопки, не создавая продажу и не повторяя закупку.
+            from .request_matching import observe
+            observe(order,event)
 
 
 def _supplier_chat_error(client, me):
@@ -189,6 +205,7 @@ def run_polling(owner, stop, *, client_factory=SupplierClient, once=False, healt
             cart.state = 'credentials'
             cart.save(update_fields=['state'])
         failures = 0
+        background_index = 0
         next_access_check, access_error = 0, ''
         while not stop.is_set() and expected_status() == 'required':
             close_old_connections()
@@ -197,23 +214,7 @@ def run_polling(owner, stop, *, client_factory=SupplierClient, once=False, healt
                 # Один исполнитель: незавершённый этап прошлого цикла мог остаться
                 # после ошибки БД уже после сетевой отправки. Не отправляем его вслепую.
                 request_delivery.recover(owner)
-                recover_publications()
-                recover_dispatches()
-                ensure_latest_dispatches()
                 bot = DigitalBot.objects.get(pk=1)
-                process_shop_message(client, renew=lambda: lease(owner))
-                lease(owner)
-                poll_orders(renew=lambda: lease(owner))
-                from .api_worker import sync_one
-                sync_one(renew=lambda: lease(owner))
-                lease(owner)
-                process_purchase(renew=lambda: lease(owner))
-                lease(owner)
-                publish_result(client)
-                request_delivery.publish_one(client,owner)
-                process_command(client, me.get('id'))
-                publish_one(client, owner=owner, bot_id=me.get('id'))
-                publish_price(client, owner=owner, bot_id=me.get('id'), renew=lambda: lease(owner))
                 from .models import BalanceChatCommand, BalanceChatPublication
                 from digital_prices.models import BuyerPriceDispatch
                 busy = (BalanceChatCommand.objects.filter(state='queued').exists() or BalanceChatPublication.objects.filter(state='queued').exists()
@@ -234,6 +235,32 @@ def run_polling(owner, stop, *, client_factory=SupplierClient, once=False, healt
                     if str(callback.get('data','')).startswith('dr:'):
                         try: client.call('answerCallbackQuery',{'callback_query_id':callback['id']})
                         except TelegramError: pass
+                # Сначала отвечаем на только что полученные команды. Карточки сотрудников
+                # не задерживают приглашение покупателя и отправку принятого заказа.
+                request_delivery.drain(client,owner,renew=lambda:lease(owner))
+                recover_publications()
+                recover_dispatches()
+                ensure_latest_dispatches()
+                from .api_worker import sync_one
+                from .supplier_operations import process_pending as process_supplier_receipts
+                steps=(
+                    ('shop_message',lambda:process_shop_message(client,renew=lambda:lease(owner))),
+                    ('poll_orders',lambda:poll_orders(renew=lambda:lease(owner))),
+                    ('sync_api',lambda:sync_one(renew=lambda:lease(owner))),
+                    ('purchase',lambda:process_purchase(renew=lambda:lease(owner))),
+                    ('shop_result',lambda:publish_result(client)),
+                    ('balance_command',lambda:process_command(client,me.get('id'))),
+                    ('balance_publication',lambda:publish_one(client,owner=owner,bot_id=me.get('id'))),
+                    ('price_publication',lambda:publish_price(client,owner=owner,bot_id=me.get('id'),renew=lambda:lease(owner))),
+                    ('supplier_receipts',lambda:process_supplier_receipts()),
+                )
+                # Между двумя чтениями Telegram — только один фоновый этап,
+                # чтобы цепочка API/рассылок не отнимала у команд несколько минут.
+                name,step=steps[background_index % len(steps)]
+                background_index+=1
+                if not stop.is_set():
+                    lease(owner)
+                    background_step(name,step)
                 download_one(client, owner)
                 if time.monotonic() >= next_access_check:
                     access_error = _supplier_chat_error(client, me)

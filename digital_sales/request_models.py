@@ -1,6 +1,7 @@
 """Заявка покупателя и доставка сообщений; финансовый заказ остаётся DigitalOrder."""
 from django.db import models
 from django.conf import settings
+import uuid
 
 
 class CustomerRequestConfig(models.Model):
@@ -102,3 +103,28 @@ class CustomerRequestMessage(models.Model):
     next_at=models.DateTimeField(null=True)
     created_at=models.DateTimeField(auto_now_add=True)
     sent_at=models.DateTimeField(null=True)
+
+
+class ManualRequestDraft(models.Model):
+    """Личный черновик сотрудника; суммы и выдача применяются только при подтверждении."""
+    id=models.UUIDField(primary_key=True,default=uuid.uuid4,editable=False)
+    access=models.ForeignKey('telegram_bots.StaffBotAccess',on_delete=models.PROTECT)
+    request=models.ForeignKey(CustomerRequest,on_delete=models.PROTECT,related_name='manual_drafts')
+    request_revision=models.PositiveIntegerField()
+    order_revision=models.PositiveIntegerField()
+    source_signature=models.CharField(max_length=64)
+    revision=models.PositiveIntegerField(default=1)
+    stage=models.CharField(max_length=20,default='card')
+    state=models.CharField(max_length=16,default='open',db_index=True)
+    cost=models.DecimalField(max_digits=20,decimal_places=2,null=True,blank=True)
+    price=models.DecimalField(max_digits=20,decimal_places=2,null=True,blank=True)
+    encrypted_result=models.TextField(blank=True)
+    result_mode=models.CharField(max_length=16,blank=True)
+    sale=models.ForeignKey('sales.Sale',on_delete=models.PROTECT,null=True)
+    expires_at=models.DateTimeField()
+    created_at=models.DateTimeField(auto_now_add=True)
+    updated_at=models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints=[models.CheckConstraint(condition=(models.Q(cost__isnull=True)|models.Q(cost__gte=0)) &
+            (models.Q(price__isnull=True)|models.Q(price__gt=0)),name='digital_manual_draft_money')]

@@ -13,6 +13,30 @@ def checklist(rows=None, total='844', balance='11677'):
 
 
 class ParserTests(SimpleTestCase):
+    def test_compact_supplier_ready_header_keeps_order_and_group_size(self):
+        for heading,number,count in (
+            ('✅ @GameBAT_Store | #10733 готов | Показать ✅','10733',1),
+            ('✅ @GameBAT_Store | #10733+2 готовы | Показать ✅','10733',3),
+            ('✔️ @Synthetic_store | #00042 выполнен','00042',1),
+            ('✅ Ваш заказ #10733 готов! ✅','10733',1),
+            ('Заказ #10733 выполнен.','10733',1),
+        ):
+            with self.subTest(heading=heading):
+                result=parse(heading+'\n• Игра PS — 🇹🇷 Турция, 1000 вал.\nПо вопросам: @YanPtach')
+                self.assertIsNotNone(result)
+                self.assertEqual(result['kind'],'goods')
+                self.assertEqual(result['numbers'],[number]); self.assertEqual(result['group_count'],count)
+
+    def test_ready_requires_positive_header_not_free_chat_or_negative_status(self):
+        for value in ('✅ @GameBAT_Store | #10733 не готов | Показать ✅',
+            '✅ @GameBAT_Store | #10733 готовится | Показать ✅',
+            '✅ @GameBAT_Store | #10733 в работе | Показать ✅',
+            '✅ @GameBAT_Store | #10733 готов к оплате ✅',
+            '✅ Ваш заказ #10733 не готов', 'Ваш заказ #10733 когда будет готов?',
+            'Обсуждаем: ваш заказ #10733 готов?', '> ✅ @GameBAT_Store | #10733 готов | Показать ✅'):
+            with self.subTest(value=value):
+                self.assertNotEqual((parse(value) or {}).get('kind'),'goods')
+
     def test_supplier_cancellation_preserves_number_and_is_not_goods(self):
         result = parse('❌ @GameBAT_Store | Заказ #9645 отменён\n💰 Сумма заказа возвращена на баланс')
         self.assertIsNotNone(result)

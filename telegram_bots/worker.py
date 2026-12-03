@@ -115,6 +115,7 @@ def job_loop(bot_id, stop, owner, client_factory, health=None):
                 if not current.enabled or current.lease_owner != owner or current.lease_until <= timezone.now():
                     return
                 from digital_sales.delivery import deliver_one
+                # Историческая очередь используется только уведомлениями цифровых прайсов.
                 deliver_one(client, bot_id=bot_id, owner=owner)
                 job = claim_job(bot_id)
                 if job:
@@ -221,16 +222,6 @@ def run_polling(bot_id, owner, stop, *, client_factory=TelegramClient, once=Fals
                         if receipt:
                             receipt.result = 'reply_uncertain' if exc.uncertain else 'reply_failed'
                             receipt.save(update_fields=['result'])
-                    else:
-                        if reply:
-                            # Напоминание ставится после ответа, чтобы новая карточка
-                            # с кнопкой оказывалась внизу личного чата сотрудника.
-                            try:
-                                from digital_sales.reconciliation import remind_pending_topups
-                                remind_pending_topups(bot_id=bot_id, chat_id=reply['chat_id'], update_id=update['update_id'])
-                            except Exception as exc:
-                                logger.warning('Не удалось подготовить напоминание о пополнении: bot_id=%s error=%s',
-                                               bot_id, type(exc).__name__)
                 connection_state(bot_id)
                 if health:
                     health.progress()

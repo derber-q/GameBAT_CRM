@@ -2,6 +2,7 @@
 
 Удалённое состояние, локальная продажа и подтверждение сотрудника — разные уровни."""
 import json
+import copy
 from decimal import Decimal
 
 from django import forms
@@ -9,7 +10,7 @@ from django.core.exceptions import ValidationError
 
 from warehouse.form_defaults import SingleWarehouseInitialMixin
 
-from .content import CONTENT_FIELDS, LOCKED_CARD, validate_parameters, validate_schema
+from .content import CONTENT_FIELDS, LOCKED_CARD, validate_commodity_codes, validate_parameters, validate_schema
 from .models import CategorySchema, Integration
 from .product_dimensions import connection_dimensions
 
@@ -22,7 +23,7 @@ LABELS = {
     "timePeriod": "Количество", "timeUnit": "Единица периода", "comment": "Комментарий",
     "boxCount": "Число упаковок товара", "type": "Тип", "condition": "Состояние", "quality": "Качество", "reason": "Причина уценки",
     "adult": "Товар для взрослых", "downloadable": "Цифровой товар", "age": "Возрастное ограничение", "value": "Значение", "ageUnit": "Единица возраста",
-    "certificates": "Сертификаты", "manuals": "Инструкции", "commodityCodes": "Товарные коды",
+    "certificates": "Сертификаты", "manuals": "Инструкции", "commodityCodes": "Другие товарные коды (ОКПД2 / ИКПУ)",
 }
 
 
@@ -64,29 +65,40 @@ class IntegrationForm(SingleWarehouseInitialMixin, forms.ModelForm):
 class ContentForm(forms.Form):
     revision = forms.IntegerField(widget=forms.HiddenInput)
 
-    def __init__(self, *args, connection, **kwargs):
-        self.connection = connection
-        self.crm_dimensions = connection_dimensions(connection)
+    def __init__(self, *args, connection=None, draft=None, **kwargs):
+        self.is_draft = draft is not None
+        self.connection = connection = draft if self.is_draft else connection
+        self.crm_dimensions = None if self.is_draft else connection_dimensions(connection)
         self.paths = {}
-        remote = connection.remote_offer.snapshot.get("offer", {})
+        remote = {} if self.is_draft else connection.remote_offer.snapshot.get("offer", {})
         self.baseline = {key: value for key, value in remote.items() if key in CONTENT_FIELDS}
         self.baseline.update(connection.content)
         initial = {"revision": connection.revision}
         super().__init__(*args, initial=initial, **kwargs)
         for key, schema in CONTENT_FIELDS.items():
-            if key == "marketCategoryId":
+            if key == "marketCategoryId" or (self.is_draft and key == "weightDimensions"):
                 continue
-            self._add_field((key,), schema, self.baseline.get(key))
+            value = self.baseline.get(key)
+            if key == "commodityCodes":
+                schema = copy.deepcopy(schema)
+                schema["items"]["properties"]["type"]["enum"] = [kind for kind in schema["items"]["properties"]["type"]["enum"] if kind != "CUSTOMS_COMMODITY_CODE"]
+                value = [row for row in value or [] if row.get("type") != "CUSTOMS_COMMODITY_CODE"]
+            self._add_field((key,), schema, value)
+        customs = next((row["code"] for row in self.baseline.get("commodityCodes", []) if row.get("type") == "CUSTOMS_COMMODITY_CODE"), "")
+        self.fields["tnved_code"] = forms.RegexField(regex=r"^(?:[0-9]{10}|[0-9]{14})$", label="Код ТН ВЭД", required=False,
+            max_length=14, initial=customs, strip=True, widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "off"}),
+            help_text="10 или 14 цифр без пробелов. Обязательно перед отправкой. AI должен найти код для конкретного товара и указать источник.",
+            error_messages={"invalid": "Введите 10 или 14 цифр без пробелов."})
         self.parameter_schema = CategorySchema.objects.filter(category_id=connection.category_id).first()
         if self.parameter_schema and "parameters" not in self.parameter_schema.schema:
             self.parameter_schema = None
-        self.initial_parameters = connection.parameters if "parameterValues" in connection.dirty_fields else (connection.remote_offer.card.get("parameterValues", remote.get("parameterValues")) or [])
+        self.initial_parameters = connection.parameters if self.is_draft or "parameterValues" in connection.dirty_fields else (connection.remote_offer.card.get("parameterValues", remote.get("parameterValues")) or [])
         for parameter in (self.parameter_schema.schema.get("parameters", []) if self.parameter_schema else []):
             name = f"param_{parameter['id']}"
             values = [v for v in self.initial_parameters if v["parameterId"] == parameter["id"]]
             options = [(str(v["id"]), v["value"]) for v in parameter.get("values", [])]
             label = parameter.get("name", str(parameter["id"]))
-            required = parameter.get("required", False)
+            required = parameter.get("required", False) and not self.is_draft
             if options:
                 if parameter.get("multivalue"):
                     field = forms.MultipleChoiceField(label=label, required=False, choices=options, initial=[str(v["valueId"]) for v in values if "valueId" in v])
@@ -99,13 +111,13 @@ class ContentForm(forms.Form):
                 self.fields[name] = forms.ChoiceField(label=label, required=required, choices=[("", "Не задано"), ("true", "Да"), ("false", "Нет")], initial=values[0].get("value", "") if values else "")
             else:
                 self.fields[name] = forms.CharField(label=label, required=required, widget=forms.Textarea(attrs={"rows": 2}) if parameter.get("multivalue") else forms.TextInput(), initial="\n".join(v.get("value", "") for v in values))
-            self.fields[name].help_text = "Обязательно. " if required else ""
+            self.fields[name].help_text = "Обязательно перед отправкой. " if parameter.get("required") else ""
             if parameter.get("multivalue"):
                 self.fields[name].help_text += "Можно несколько значений."
             units = parameter.get("unit", {})
             if units:
                 self.fields[name + "_unit"] = forms.TypedChoiceField(label=f"{label}: единица", coerce=int, required=False, choices=[("", "Не задано"), *[(u["id"], u["name"]) for u in units["units"]]], initial=values[0].get("unitId", units["defaultUnitId"]) if values else units["defaultUnitId"])
-        if connection.remote_offer.card_status == LOCKED_CARD:
+        if not self.is_draft and connection.remote_offer.card_status == LOCKED_CARD:
             for field in self.fields.values():
                 field.disabled = True
 
@@ -155,7 +167,7 @@ class ContentForm(forms.Form):
 
     def clean(self):
         data = super().clean()
-        if self.connection.remote_offer.card_status == LOCKED_CARD:
+        if not self.is_draft and self.connection.remote_offer.card_status == LOCKED_CARD:
             raise ValidationError("Эту карточку Маркет разрешает только просматривать.")
         content = {}
         for name, (path, schema) in self.paths.items():
@@ -175,10 +187,19 @@ class ContentForm(forms.Form):
                     value = [line.strip() for line in value.splitlines() if line.strip()]
                 if value == []:
                     continue
+                validate_schema(value, schema, self.fields[name].label)
             target = content
             for segment in path[:-1]:
                 target = target.setdefault(segment, {})
             target[path[-1]] = value
+        customs = data.get("tnved_code")
+        if not customs and not self.is_draft:
+            customs = next((row["code"] for row in self.baseline.get("commodityCodes", []) if row.get("type") == "CUSTOMS_COMMODITY_CODE"), "")
+        if customs:
+            others = content.get("commodityCodes", [])
+            if not self.is_draft and not others:
+                others = [row for row in self.baseline.get("commodityCodes", []) if row.get("type") != "CUSTOMS_COMMODITY_CODE"]
+            content["commodityCodes"] = [*others, {"type": "CUSTOMS_COMMODITY_CODE", "code": customs}]
         # Один вес без размеров не должен случайно начать отправку неполного блока.
         if set(content.get("weightDimensions", {})) == {"weight"}:
             content.pop("weightDimensions")
@@ -188,6 +209,7 @@ class ContentForm(forms.Form):
                 content.pop("weightDimensions", None)
         for key, value in content.items():
             validate_schema(value, CONTENT_FIELDS[key], LABELS.get(key, key))
+        validate_commodity_codes(content.get("commodityCodes", []))
         for key, value in content.get("weightDimensions", {}).items():
             if value <= 0:
                 raise ValidationError("Вес и размеры упаковки должны быть больше нуля.")
@@ -212,7 +234,7 @@ class ContentForm(forms.Form):
                         row["unitId"] = data[name + "_unit"]
                     parameters.append(row)
         if self.parameter_schema:
-            validate_parameters(parameters, self.parameter_schema.schema)
+            validate_parameters(parameters, self.parameter_schema.schema, require_all=not self.is_draft)
         data["content"] = content
         data["parameters"] = parameters
         return data

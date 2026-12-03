@@ -2,7 +2,7 @@
 import re
 from django.core.exceptions import ValidationError
 from django.views.decorators.debug import sensitive_variables
-from digital_shop.public import CustomerResult,checked,PRIVATE
+from digital_shop.public import CustomerResult,checked,PRIVATE,RESULT_FINANCIAL as MONEY
 from .crypto import decrypt
 
 
@@ -10,7 +10,6 @@ LABEL=re.compile(r'(?<!\w)(Резервная\s+почта\s*[.:]?\s*(?:Почт
     r'Код\s+двух[-‑ ]факторной\s+аутентификации\s+2FA|Пароль\s+Почта|Пароль\s+почты|'
     r'Дата\s+рождения\s+PSN|Резервная\s+почта|email_password|password|login|email|логин|почта|пароль|2fa|код)'
     r'[ \t]*(?::|={1,2}|(?:--|[—–-])>?)[ \t]*',re.I)
-MONEY=re.compile(r'\b\d[\d\s.,]*\s*(?:руб(?:\b|\.)|₽|usdt\b|aed\b)|@yanptach',re.I)
 FIELD_LINE=re.compile(r'(?im)^[ \t]*(?:[•●]\s*)?(?:логин|login|пароль|password|почта|email|2fa|резервные\s+коды)\b')
 
 
@@ -93,14 +92,24 @@ def account_values(text):
 @sensitive_variables()
 def prepare_result(order,number):
     # По одному последнему оригиналу каждого сообщения, включая отдельный reply с данными.
-    events=order.messages.filter(kind__in=['goods','data']).order_by('-pk')
-    seen=set(); accounts=[]; ids=[]
-    for event in events:
+    events=[]
+    versions=set()
+    for event in order.messages.filter(kind__in=['goods','data']).order_by('-pk'):
         key=(event.chat_id,event.message_id)
-        if key in seen: continue
-        seen.add(key)
+        if key not in versions:
+            versions.add(key);events.append(event)
+    from .auto_pricing import context
+    _,expected_accounts=context(order)
+    if not expected_accounts and account_only(order.items):
+        expected_accounts=sum(int(row.get('quantity',1)) for row in order.items)
+    from .request_media import intermediate_service_photos
+    intermediate=intermediate_service_photos(order,events,expected_accounts)
+    accounts=[]; ids=[]
+    for event in events:
         if event.parsed.get('unverified_forward'):
             raise ValidationError('Автор результата поставщика не подтверждён.')
+        if event.pk in intermediate:
+            continue
         payload=decrypt(event.encrypted_payload)
         if payload.get('file') or payload.get('attachments'):
             raise ValidationError('Вложение результата требует отдельной проверки перед выдачей.')
@@ -118,10 +127,6 @@ def prepare_result(order,number):
             blocks=blocks[1:] if len(blocks)>1 else [body]
             for block in blocks: accounts.append(account_values(block))
         ids.append(event.pk)
-    from .auto_pricing import context
-    _,expected_accounts=context(order)
-    if not expected_accounts and account_only(order.items):
-        expected_accounts=sum(int(row.get('quantity',1)) for row in order.items)
     if expected_accounts==1 and len(accounts)>1:
         # Дополнительное сообщение с резервной почтой относится к тому же новому аккаунту.
         merged={}
@@ -142,9 +147,11 @@ def prepare_result(order,number):
     values=[]
     for index,account in enumerate(reversed(accounts),1):
         if len(accounts)>1: values.append(f'Аккаунт {index}')
+        elif any(field.startswith(('Почта PlayStation:', 'Пароль PlayStation:')) for field in account):
+            values.append('Аккаунт PlayStation.')
         values.extend(account)
     if not values: values=['Заказ выполнен.']
     result=CustomerResult('✅ Заказ №'+number,tuple(values))
     parts=result.parts()
     for part in parts: checked(part)
-    return {'parts':parts,'source_ids':ids}
+    return {'parts':parts,'source_ids':ids,'intermediate_photo_ids':sorted(intermediate)}

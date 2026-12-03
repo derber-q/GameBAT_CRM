@@ -1,8 +1,9 @@
 """Одна долговечная очередь в существующем worker; неизвестный результат не повторяем."""
 from datetime import timedelta
+from time import monotonic
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q,Case,When,Value,IntegerField
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from telegram_bots.client import TelegramError
@@ -11,6 +12,22 @@ from .models import DigitalBot, BuyerBalanceChat, AuditEvent
 from .request_models import CustomerRequestMessage, CustomerRequestPrompt
 from .crypto import decrypt
 from . import request_service as service
+
+# Повторяем только приглашение к вводу: оно не создаёт заказ и не содержит выдачу.
+PROMPT_KINDS = ('prompt', 'customer_price_prompt', 'customer_ack')
+PROMPT_RETRY_ERRORS = ('network', 'timeout', 'invalid_response', 'interrupted')
+
+
+def input_prompt(row):
+    # customer_ack без prompt_id — простая квитанция партнёру, её не повторяем.
+    return row.kind in ('prompt','customer_price_prompt') or (row.kind=='customer_ack'
+        and decrypt(row.encrypted_payload).get('prompt_id') is not None)
+
+
+def prompt_current(row):
+    payload = decrypt(row.encrypted_payload)
+    return CustomerRequestPrompt.objects.filter(pk=payload.get('prompt_id'), chat_id=row.chat_id,
+        command_update_id=payload.get('command_update_id'), active=True, expires_at__gt=timezone.now()).exists()
 
 
 def owned(owner):
@@ -28,6 +45,16 @@ def recover(owner):
             service.notify_staff(request)
         elif row.kind in ('customer_result','customer_receipt'):
             delivery_status(row.request)
+    for row in CustomerRequestMessage.objects.select_for_update().filter(state='uncertain',
+            kind__in=PROMPT_KINDS, error_category__in=PROMPT_RETRY_ERRORS, attempts__lt=5):
+        if not input_prompt(row):continue
+        row.state = 'queued' if prompt_current(row) else 'revoked'
+        row.next_at = timezone.now()+timedelta(seconds=15) if row.state=='queued' else None
+        row.save(update_fields=['state','next_at'])
+    for row in CustomerRequestMessage.objects.select_for_update().filter(state='uncertain',
+            kind='staff_balance', error_category__in=PROMPT_RETRY_ERRORS, attempts__lt=5):
+        row.state='queued';row.next_at=timezone.now()+timedelta(seconds=15)
+        row.save(update_fields=['state','next_at'])
 
 
 def delivery_status(request):
@@ -55,7 +82,9 @@ def ensure_menus():
 
 
 def configure_commands(client):
-    client.call('setMyCommands',{'scope':{'type':'all_private_chats'},'commands':[{'command':'menu','description':'Меню заявок'}]})
+    client.call('setMyCommands',{'scope':{'type':'all_private_chats'},'commands':[
+        {'command':'menu','description':'Меню заявок'},
+        {'command':'manual_sale','description':'Завершить зависший заказ'}]})
     client.call('setMyCommands',{'scope':{'type':'all_group_chats'},'commands':[
         {'command':'new_order','description':'Новый заказ'},{'command':'shop','description':'Цифровой магазин'}]})
     client.call('setChatMenuButton',{'menu_button':{'type':'commands'}})
@@ -67,6 +96,7 @@ def card_type(payload):
     if actions & {'send','cancel','candidates','ack_change'}: return 'order'
     if actions & {'price','confirm'}: return 'controls'
     if 'original' in actions or (payload.get('parse_mode')=='HTML' and 'Сообщение заказа:' in payload.get('text','')): return 'header'
+    if payload.get('text','').startswith('Номер заказа: D-'): return 'order'
     return None
 
 
@@ -84,11 +114,16 @@ def refresh_existing_cards():
                 request=row.request,access=row.access,payload={'target':row.message_id,'card':card})
     from .request_models import CustomerRequestStaff
     for session in CustomerRequestStaff.objects.filter(active=True).select_related('access'):
-        service.refresh_menu(session,f'request:menu:ui3:{session.access_id}')
+        service.refresh_menu(session,f'request:menu:ui4:{session.access_id}')
 
 
 def validate(row):
+    if row.kind=='staff_balance':
+        from .supplier_operations import validate_staff_notice
+        validate_staff_notice(row)
+        return
     if not service.config(): raise ValidationError('disabled')
+    if row.kind=='supplier_order' and not row.request_id: raise PermissionDenied
     if row.kind.startswith('staff_') and not row.access_id: raise PermissionDenied
     if row.access_id:
         access,user=service.staff_access(row.access.telegram_user_id,secrets=True)
@@ -103,8 +138,16 @@ def validate(row):
         service.check_binding(row.request)
         if row.kind=='supplier_order':
             current=service.config()
-            if (not row.access_id or row.request.state!='sending' or row.request.supplier_message_id
-                    or row.chat_id!=current.supplier_chat_id or row.request.supplier_id!=current.supplier_id):
+            automatic=decrypt(row.encrypted_payload).get(service.AUTOMATIC_SEND_KEY) is True
+            # Системная отправка имеет собственное зашифрованное основание;
+            # ручная по-прежнему требует действующей авторизации сотрудника.
+            if (automatic and (row.access_id or row.request.approved_by_id is not None)
+                    or not automatic and not row.access_id):
+                raise PermissionDenied
+            if (row.request.state!='sending' or row.request.supplier_message_id or row.request.sent_at
+                    or row.chat_id!=current.supplier_chat_id or row.request.supplier_chat_id!=row.chat_id
+                    or row.request.supplier_id!=current.supplier_id
+                    or automatic and row.request.is_retail and (row.request.final_price is None or row.request.final_price<=0)):
                 raise ValidationError('supplier_changed')
         elif row.kind in ('customer_result','customer_receipt'):
             order=row.request.digital_order
@@ -116,18 +159,41 @@ def validate(row):
 @sensitive_variables()
 def claim(owner):
     if not owned(owner): return None
-    row=CustomerRequestMessage.objects.select_for_update().filter(state='queued').filter(
-        Q(next_at__isnull=True)|Q(next_at__lte=timezone.now())).order_by('pk').first()
+    rows=CustomerRequestMessage.objects.select_for_update().filter(state='queued')
+    if not service.config(): rows=rows.filter(kind='staff_balance')
+    row=rows.filter(
+        Q(next_at__isnull=True)|Q(next_at__lte=timezone.now())).order_by(Case(
+            When(kind__in=('prompt','customer_price_prompt','customer_ack','customer_price_ack'),then=Value(0)),
+            When(kind__in=('supplier_order','customer_result','customer_receipt'),then=Value(1)),
+            default=Value(2),output_field=IntegerField()),'pk').first()
     if not row: return None
     try: validate(row)
     except (PermissionDenied,ValidationError,BotDenied):
         row.state='revoked'; row.error_category='access_or_binding'; row.save(update_fields=['state','error_category'])
-        if row.kind=='supplier_order' and row.request.state=='sending':
+        if row.kind=='supplier_order' and row.request_id and row.request.state=='sending':
             request=row.request; request.state='review'; request.revision+=1; request.save(); service.notify_staff(request)
         elif row.kind in ('customer_result','customer_receipt'): delivery_status(row.request)
         return None
     payload=decrypt(row.encrypted_payload) if row.encrypted_payload else {}
+    if row.kind in ('customer_result','staff_result'):
+        from digital_shop.public import result_payload
+        try:
+            formatted=result_payload(payload.get('text'))
+        except ValidationError:
+            row.state='revoked';row.error_category='public_result_blocked'
+            row.save(update_fields=['state','error_category'])
+            AuditEvent.objects.create(kind='customer_result_blocked',detail=f'message={row.pk}')
+            if row.kind=='customer_result': delivery_status(row.request)
+            return None
+        # Форматирование из очереди не может добавить скрытые ссылки/чужие entities.
+        if 'reply_parameters' in payload:
+            formatted['reply_parameters']=payload['reply_parameters']
+        payload=formatted
+    payload.pop(service.AUTOMATIC_SEND_KEY,None)
     prompt_id=payload.pop('prompt_id',None); generation=payload.pop('command_update_id',None)
+    if input_prompt(row) and not prompt_current(row):
+        row.state='revoked';row.save(update_fields=['state'])
+        return None
     if row.kind=='staff_header': payload=service.header(row.request)
     elif row.kind=='staff_order': payload=service.order_card(row.request)
     elif row.kind=='staff_controls': payload=service.controls(row.request)
@@ -158,7 +224,7 @@ def claim(owner):
 
 @sensitive_variables()
 def publish_one(client,owner):
-    if not service.config(): return
+    if not service.config() and not CustomerRequestMessage.objects.filter(kind='staff_balance',state='queued').exists(): return
     claimed=claim(owner)
     if not claimed: return
     pk,method,payload,prompt_id,generation=claimed
@@ -179,6 +245,11 @@ def publish_one(client,owner):
             row.state='uncertain' if error.uncertain else 'error'
             if not error.uncertain and error.category=='rate_limited' and row.attempts<5:
                 row.state='queued'; row.next_at=timezone.now()+timedelta(seconds=60)
+            if input_prompt(row) and error.category in PROMPT_RETRY_ERRORS and row.attempts<5:
+                row.state='queued' if prompt_current(row) else 'revoked'
+                row.next_at=timezone.now()+timedelta(seconds=min(120,15*2**(row.attempts-1))) if row.state=='queued' else None
+            if row.kind=='staff_balance' and error.category in PROMPT_RETRY_ERRORS and row.attempts<5:
+                row.state='queued';row.next_at=timezone.now()+timedelta(seconds=min(120,15*2**(row.attempts-1)))
             if error.category=='message_missing' and method=='editMessageText' and row.kind!='staff_refresh' and row.attempts<5:
                 for previous in CustomerRequestMessage.objects.filter(request=row.request,access=row.access,
                         kind=row.kind,part=row.part,state='sent',message_id=payload['message_id']):
@@ -190,6 +261,7 @@ def publish_one(client,owner):
             AuditEvent.objects.create(kind='customer_request_delivery_error',detail=f'message={pk}; category={row.error_category}')
         else:
             row.state='sent'; row.message_id=message_id; row.sent_at=timezone.now()
+            row.error_category='';row.next_at=None
             if prompt_id:
                 prompt=CustomerRequestPrompt.objects.filter(pk=prompt_id,command_update_id=generation,active=True).first()
                 if prompt: prompt.prompt_message_id=message_id; prompt.save(update_fields=['prompt_message_id'])
@@ -199,3 +271,20 @@ def publish_one(client,owner):
                 request.revision+=1; request.save(); service.notify_staff(request)
         row.save()
         if row.kind in ('customer_result','customer_receipt'): delivery_status(request)
+
+
+def drain(client,owner,*,renew=lambda:None,limit=12,budget=8):
+    """Короткая пачка вместо одной карточки за полный сетевой цикл; чужую аренду не используем."""
+    if not owned(owner):return 0
+    deadline=monotonic()+budget
+    processed=0
+    for _ in range(limit):
+        if monotonic()>=deadline:break
+        ready=CustomerRequestMessage.objects.filter(state='queued').filter(
+                Q(next_at__isnull=True)|Q(next_at__lte=timezone.now()))
+        if not service.config(): ready=ready.filter(kind='staff_balance')
+        if not ready.exists():break
+        renew()
+        publish_one(client,owner)
+        processed+=1
+    return processed

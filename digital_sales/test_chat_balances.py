@@ -41,32 +41,17 @@ class ChatBalanceTests(TestCase):
     def publish(self):
         return publish_one(self.client_api, owner=self.owner, bot_id=999)
 
-    def test_manual_balance_menu_is_inline_and_request_sends_once_without_movements(self):
-        from telegram_bots.menu import main_menu, BUYER_BALANCE
+    def test_old_crm_balance_menu_and_callback_do_not_queue_publication(self):
+        from telegram_bots.menu import main_menu,BUYER_BALANCE
         from telegram_bots.handlers import accept_update
-        from .models import BalanceMovement
-        keyboard=main_menu(self.user)
-        self.assertIn([{'text':BUYER_BALANCE.title, 'callback_data': BUYER_BALANCE.code}],keyboard['inline_keyboard'])
-        opening={'update_id':801,'message':{'message_id':10,'chat':{'id':44,'type':'private'},
-            'from':{'id':44},'text':BUYER_BALANCE.title}}
-        reply=accept_update(self.staff.pk,opening)
-        self.assertIn('Кому отправить',reply['text'])
-        button=reply['reply_markup']['inline_keyboard'][0][0]
-        self.assertTrue(button['callback_data'].startswith(f'buyerbalance:send:{self.buyer.pk}:'))
-        self.assertLessEqual(len(button['callback_data'].encode()), 64)
-        before=list(BalanceMovement.objects.values())
-        callback={'update_id':802,'callback_query':{'id':'synthetic','data':button['callback_data'],
-            'from':{'id':44},'message':{'message_id':101,'chat':{'id':44,'type':'private'}}}}
-        reply=accept_update(self.staff.pk,callback)
-        self.assertIn('очередь',reply['text'])
-        self.assertIsNone(accept_update(self.staff.pk,callback))
-        callback['update_id']=803
-        self.assertIn('Повторное сообщение не создано',accept_update(self.staff.pk,callback)['text'])
-        self.assertEqual(BalanceChatPublication.objects.count(),1)
-        self.assertEqual(before,list(BalanceMovement.objects.values()))
-        self.assertTrue(self.publish())
-        self.assertEqual([call.args[0] for call in self.client_api.call.call_args_list],['getChatMember','sendMessage'])
-        self.assertIn('\n+1\u00a0000,00\u00a0₽',self.client_api.call.call_args.args[1]['text'])
+        self.assertNotIn(BUYER_BALANCE.code,str(main_menu(self.user)))
+        for update_id, callback in enumerate((BUYER_BALANCE.code,f'buyerbalance:send:{self.buyer.pk}:legacy'),801):
+            reply = accept_update(self.staff.pk,{'update_id':update_id,'callback_query':{
+                'id':str(update_id),'from':{'id':44},'data':callback,
+                'message':{'message_id':101,'chat':{'id':44,'type':'private'}}}})
+            self.assertIn('Digital-бот',reply['text'])
+        self.assertFalse(BalanceChatPublication.objects.exists())
+        self.assertEqual(self.buyer.balance,Decimal('1000'))
 
     def test_manual_balance_missing_chat_revoked_access_and_disabled_bot_do_not_queue(self):
         from telegram_bots.access import BotDenied
@@ -85,41 +70,14 @@ class ChatBalanceTests(TestCase):
             request_balance(access=access,buyer_id=self.buyer.pk,message_id=1)
         self.assertFalse(BalanceChatPublication.objects.exists())
 
-    def test_manual_menu_cannot_be_reused_for_other_buyer_or_bypass_uncertain_delivery(self):
+    def test_valid_staff_and_buyer_cannot_use_retired_direct_balance_action(self):
         from telegram_bots.access import BotDenied
         from .staff_balances import request_balance
-        access=StaffBotAccess.objects.get(bot=self.staff,user=self.user)
-        publication,created=request_balance(access=access,buyer_id=self.buyer.pk,message_id=101)
-        self.assertTrue(created)
-        other=Buyer.objects.create(name='Другой покупатель')
-        BuyerBalanceChat.objects.create(chat_id=-100456,buyer=other)
+        access = StaffBotAccess.objects.get(bot=self.staff,user=self.user)
         with self.assertRaises(BotDenied):
-            request_balance(access=access,buyer_id=other.pk,message_id=101)
-        publication.state='uncertain';publication.save(update_fields=['state'])
-        with self.assertRaises(BotDenied):
-            request_balance(access=access,buyer_id=self.buyer.pk,message_id=102)
-        self.assertEqual(BalanceChatPublication.objects.count(),1)
+            request_balance(access=access,buyer_id=self.buyer.pk,message_id=101)
+        self.assertFalse(BalanceChatPublication.objects.exists())
 
-    def test_reopened_inline_menu_has_new_delivery_key_on_the_same_message(self):
-        from telegram_bots.handlers import accept_update
-        from telegram_bots.menu import BUYER_BALANCE
-        self.staff.cooldown_seconds = 0
-        self.staff.save(update_fields=['cooldown_seconds'])
-
-        def press(number, data):
-            return accept_update(self.staff.pk, {'update_id': number, 'callback_query': {
-                'id': str(number), 'from': {'id': 44}, 'data': data,
-                'message': {'message_id': 101, 'chat': {'id': 44, 'type': 'private'},
-                            'photo': [{'file_id': 'synthetic'}]}}})
-
-        first = press(900, BUYER_BALANCE.code)['reply_markup']['inline_keyboard'][0][0]['callback_data']
-        press(901, first)
-        press(902, first)
-        self.assertEqual(BalanceChatPublication.objects.count(), 1)
-        second = press(903, BUYER_BALANCE.code)['reply_markup']['inline_keyboard'][0][0]['callback_data']
-        self.assertNotEqual(first, second)
-        press(904, second)
-        self.assertEqual(BalanceChatPublication.objects.count(), 2)
 
     def test_exact_signed_text_and_new_message_on_every_change_without_pin_or_edit(self):
         at = timezone.now()

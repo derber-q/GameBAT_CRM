@@ -32,8 +32,10 @@ def check_access(access, *, require_link=True):
 
 
 def check_function_access(access, function, *, require_link=True):
-    from .menu import FUNCTIONS, SUPPLIER_TEMPLATES, BUYER_BALANCE
+    from .menu import FUNCTIONS, SUPPLIER_TEMPLATES, BUYER_BALANCE, RETIRED_DIGITAL_FUNCTIONS
     user = check_access(access, require_link=require_link)
+    if function in {item.code for item in RETIRED_DIGITAL_FUNCTIONS}:
+        raise BotDenied('function_retired', 'Эта функция CRM-бота отключена. Используйте Digital-бота.')
     item = FUNCTIONS.get(function)
     if item is None or not item.allowed(user):
         message = ('У вас нет разрешения на отправку баланса покупателю.' if function == BUYER_BALANCE.code else

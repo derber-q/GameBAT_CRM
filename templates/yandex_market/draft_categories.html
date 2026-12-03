@@ -1,0 +1,10 @@
+{% extends 'yandex_market/base.html' %}
+{% block heading %}Категория для {{ product.name }}{% endblock %}
+{% block market_content %}
+<section class="panel"><p>Выбираются только листовые категории официального дерева. Сначала сохраните введённый текст черновика в карточке товара.</p>
+<form method="get" class="inline-form"><label>Название или ID<input name="q" value="{{ q }}"></label><button class="button button-secondary">Найти</button></form>
+<form method="post">{% csrf_token %}<button class="button button-secondary">Обновить дерево из официального API</button></form>
+{% for row in page %}<form method="post" action="{% url 'yandex_market:draft_category' draft.product_kind product.pk integration.pk %}" class="ym-box">{% csrf_token %}<input type="hidden" name="revision" value="{{ draft.revision }}"><input type="hidden" name="category" value="{{ row.id }}"><p>{{ row.name }} · {{ row.id }}</p>{% if draft.parameters and draft.category_id != row.id %}<label><input type="checkbox" name="discard_parameters" value="yes" required> Разрешаю удалить характеристики прежней категории</label>{% endif %}<button class="button button-secondary">Выбрать и загрузить характеристики</button></form>{% empty %}<p>Категорий нет. Обновите дерево или измените поиск.</p>{% endfor %}
+<div class="heading-actions">{% if page.has_previous %}<a href="?q={{ q|urlencode }}&page={{ page.previous_page_number }}">Назад</a>{% endif %}<span>{{ page.number }} / {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?q={{ q|urlencode }}&page={{ page.next_page_number }}">Далее</a>{% endif %}</div>
+</section>
+{% endblock %}

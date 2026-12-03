@@ -1,0 +1,58 @@
+<div class="ym-box collapsible-section">
+  <button class="section-heading section-toggle" type="button" data-collapse-toggle aria-controls="ym-editor-{{ editor.integration.pk }}" aria-expanded="{% if editor.opened %}true{% else %}false{% endif %}">
+    <span class="section-title">{{ editor.integration.name }}</span><span class="section-heading-meta"><span class="badge">{% if editor.link %}Карточка связана · {{ editor.link.get_state_display }}{% elif editor.draft.pk %}{{ editor.draft.get_status_display }} · ревизия {{ editor.draft.revision }}{% else %}Локальная подготовка{% endif %}</span><span class="collapse-indicator" aria-hidden="true">▼</span></span>
+  </button>
+  <div id="ym-editor-{{ editor.integration.pk }}" class="collapsible-content" {% if not editor.opened %}hidden{% endif %}>
+    {% if editor.error %}<div class="alert alert-error" role="alert">{{ editor.error }}</div>{% endif %}
+    {% if editor.link.last_error %}<div class="alert alert-error">{{ editor.link.last_error }}</div>{% endif %}
+    {% if editor.link %}<p>offerId: <span class="mono">{{ editor.link.remote_offer.offer_id }}</span> · {{ editor.link.remote_offer.card_status|default:'Статус не получен' }} · снимок {{ editor.link.remote_offer.fetched_at|date:'d.m.Y H:i' }}.</p><p><a href="{% url 'yandex_market:connection' editor.link.pk %}">Отдельная страница связи, ошибки и история</a></p>{% endif %}
+    <p class="muted">Сохранение черновика и импорт AI меняют только локальные данные. Общие поля товара, цена и остаток сохраняются своими формами.</p>
+    <p>Категория: {{ editor.category|default:'не выбрана' }}.</p>
+    {% if perms.yandex_market.edit_content and not product.is_archived %}
+    <form method="post" action="{% url 'yandex_market:draft_category' product_kind product.pk editor.integration.pk %}" class="ym-draft-category">
+      {% csrf_token %}<input type="hidden" name="revision" value="{{ editor.draft.revision }}">
+      <label for="ym-category-{{ editor.integration.pk }}">Сохранённая категория</label>
+      <select name="category" id="ym-category-{{ editor.integration.pk }}" required><option value="">Выберите категорию</option>{% for category in editor.categories %}<option value="{{ category.category_id }}" {% if category.category_id == editor.draft.category_id %}selected{% endif %}>{{ category }}</option>{% endfor %}</select>
+      {% if editor.draft.parameters %}<label><input type="checkbox" name="discard_parameters" value="yes"> При смене категории разрешаю удалить прежние характеристики</label>{% endif %}
+      <label><input type="checkbox" name="refresh" value="yes"> Обновить официальную схему через API</label>
+      <button class="button button-secondary">Выбрать категорию</button>
+      <a href="{% url 'yandex_market:draft_categories' product_kind product.pk editor.integration.pk %}">Поиск в дереве категорий Маркета</a>
+    </form>
+    {% endif %}
+    <form id="ym-draft-form-{{ editor.integration.pk }}" method="post" action="{% url 'yandex_market:draft_save' product_kind product.pk editor.integration.pk %}" class="stacked-form ym-draft-form" data-ym-draft-form>
+      {% csrf_token %}{{ editor.form.revision }}{{ editor.form.non_field_errors }}
+      <h3>Название и описание для Маркета</h3>
+      <div class="product-form-grid">{% for field in editor.primary_fields %}{% include 'nomenclature/_field.html' with field=field %}{% endfor %}</div>
+      <h3>Характеристики выбранной категории</h3>
+      <div class="product-form-grid">{% for field in editor.parameter_fields %}{% include 'nomenclature/_field.html' with field=field %}{% empty %}<p class="muted">Выберите категорию и загрузите официальную схему.</p>{% endfor %}</div>
+      <div class="collapsible-section"><button class="section-heading section-toggle" type="button" data-collapse-toggle aria-controls="ym-advanced-{{ editor.integration.pk }}" aria-expanded="{% if editor.form.errors %}true{% else %}false{% endif %}"><span class="section-title">Дополнительные поля Маркета</span><span class="collapse-indicator" aria-hidden="true">▼</span></button><div id="ym-advanced-{{ editor.integration.pk }}" class="collapsible-content" {% if not editor.form.errors %}hidden{% endif %}><div class="product-form-grid">{% for field in editor.advanced_fields %}{% include 'nomenclature/_field.html' with field=field %}{% endfor %}</div></div></div>
+      {% if perms.yandex_market.edit_content and not product.is_archived %}<button class="button">{% if editor.link %}Сохранить изменения в CRM{% else %}Сохранить черновик{% endif %}</button>{% endif %}
+    </form>
+    {% if editor.draft.review_required %}<div class="alert">Требует проверки: {{ editor.draft.review_required }}</div>{% endif %}
+    {% include 'yandex_market/_draft_images.html' %}
+    {% if editor.link and editor.link.active and perms.yandex_market.edit_content and perms.yandex_market.retry_sync and not product.is_archived %}
+    <form method="post" action="{% url 'yandex_market:content_action' editor.link.pk %}" class="ym-actions">
+      {% csrf_token %}<input type="hidden" name="action" value="visibility">
+      <label><input type="checkbox" name="hidden" value="yes" {% if editor.link.remote_offer.hidden_in_store %}checked{% endif %}> Скрыт вами на Яндекс Маркете</label>
+      {% include 'yandex_market/confirm.html' with confirmation='Разрешаю изменить видимость товара на Маркете без изменения цены, остатка и связи' %}
+      <button class="button button-secondary">Сохранить видимость</button>
+    </form>
+    {% endif %}
+    <div class="ym-actions">
+      {% if perms.yandex_market.edit_content and not product.is_archived %}
+      <button class="button button-secondary" type="submit" form="ym-draft-form-{{ editor.integration.pk }}" formaction="{% url 'yandex_market:draft_export' product_kind product.pk editor.integration.pk %}" formmethod="post" data-ym-export>Скачать AI-шаблон</button>
+      {% elif editor.draft.pk %}
+      <a class="button button-secondary" href="{% url 'yandex_market:draft_export' product_kind product.pk editor.integration.pk %}">Скачать AI-шаблон</a>
+      {% else %}<p class="muted">Для первого AI-шаблона сотруднику нужно право редактирования контента Маркета.</p>{% endif %}
+      {% if perms.yandex_market.edit_content and not product.is_archived %}
+      <form method="post" action="{% url 'yandex_market:draft_upload' product_kind product.pk editor.integration.pk %}" enctype="multipart/form-data">{% csrf_token %}<label>Результат AI (ZIP до 50 МБ)<input type="file" name="archive" accept=".zip,application/zip" required></label><button class="button button-secondary">Импортировать AI-карточку</button></form>
+      <form method="post" action="{% url 'yandex_market:draft_check' product_kind product.pk editor.integration.pk %}">{% csrf_token %}<button class="button button-secondary">Проверить готовность</button></form>
+      {% if perms.yandex_market.bind_offer and perms.yandex_market.retry_sync and perms.pricing.change_yandex_market_price %}<form method="post" action="{% url 'yandex_market:draft_publish' product_kind product.pk editor.integration.pk %}" data-ym-publish>{% csrf_token %}<button class="button">{% if editor.link %}Обновить данные на Яндекс Маркете{% else %}Создать карточку на Яндекс Маркете{% endif %}</button></form>{% endif %}
+      {% if editor.link %}
+      <form method="post" action="{% url 'yandex_market:draft_status' product_kind product.pk editor.integration.pk %}">{% csrf_token %}<button class="button button-secondary">Проверить статус Яндекс Маркета</button></form>
+      {% if perms.yandex_market.retry_sync %}<form method="post" action="{% url 'yandex_market:content_action' editor.link.pk %}" class="stacked-form">{% csrf_token %}<input type="hidden" name="action" value="activate"><label><input type="checkbox" name="sell" value="yes" {% if editor.link.sell_on_yandex %}checked{% endif %}> Продаётся на Яндекс Маркете</label>{% include 'yandex_market/confirm.html' with confirmation='Разрешаю изменить продажу товара на Маркете' %}<button class="button button-secondary">Сохранить разрешение продажи</button></form>{% endif %}
+      {% endif %}
+      {% endif %}
+    </div>
+  </div>
+</div>

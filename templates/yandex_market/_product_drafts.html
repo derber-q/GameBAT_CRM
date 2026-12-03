@@ -1,0 +1,10 @@
+<section class="panel collapsible-section" id="yandex">
+  <button class="section-heading section-toggle" type="button" data-collapse-toggle aria-controls="ym-editors" aria-expanded="{% if yandex_opened %}true{% else %}false{% endif %}">
+    <span class="section-title">Яндекс Маркет</span>
+    <span class="section-heading-meta">{% for editor in yandex_editors %}<span class="badge">{{ editor.integration.name }}: {% if editor.link %}{{ editor.link.remote_offer.card_status|default:'статус не получен' }} · {% if editor.link.sell_on_yandex %}продажа разрешена{% else %}продажа выключена{% endif %}{% elif editor.draft.pk %}черновик{% else %}не подготовлен{% endif %}{% if editor.link.last_error %} · ошибка{% endif %}</span>{% endfor %}<span class="collapse-indicator" aria-hidden="true">▼</span></span>
+  </button>
+  <div id="ym-editors" class="collapsible-content" {% if not yandex_opened %}hidden{% endif %}>
+    {% for editor in yandex_editors %}{% include 'yandex_market/_draft_editor.html' %}{% empty %}<p>Подключение Маркета не настроено.</p>{% endfor %}
+    <p><a href="{% url 'yandex_market:dashboard' %}?tab=offers">Найти существующий товар Маркета и подтвердить привязку</a></p>
+  </div>
+</section>

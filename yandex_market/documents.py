@@ -84,20 +84,22 @@ def download_public(url, *, pdf=False):
     return data
 
 
-def save_image(connection, upload, *, position=None):
-    try:
-        if getattr(upload, "size", 0) > 20 * 1024 * 1024:
-            raise ValueError()
-        image = Image.open(upload)
-        if image.width * image.height > 40_000_000:
-            raise ValueError()
-        image.load()
-        output = BytesIO()
-        image.convert("RGB").save(output, format="JPEG", quality=95)
-    except (OSError, ValueError, Image.DecompressionBombError):
-        raise ValidationError("Загрузите изображение JPG/PNG/WebP до 20 МБ и 40 мегапикселей.") from None
+def save_image(connection, upload=None, *, position=None, prepared=None):
+    from .draft_images import prepare_images, MAX_IMAGE
+    from .disk_media import storage_signature
+    from .models import Integration
+    if prepared is None:
+        if upload is None or getattr(upload, "size", 0) > MAX_IMAGE:
+            raise ValidationError("Выберите изображение до 20 МБ.")
+        prepared = prepare_images(connection, [{"data": upload.read(MAX_IMAGE + 1)}])[0]
+    if prepared["source"]["yandex_disk"]["version"] != storage_signature(Integration.objects.get(pk=connection.integration_id)):
+        raise ValidationError("Подключение Диска изменилось во время загрузки.")
     media = Media(connection=connection, position=position if position is not None else connection.media.count())
-    media.image.save("product.jpg", ContentFile(output.getvalue()), save=True)
+    media.image = prepared["name"]
+    media.save()
+    cache = connection.last_sent_state.get("disk_media", {})
+    connection.last_sent_state = {**connection.last_sent_state, "disk_media": {**cache,
+        "files": [*cache.get("files", []), {**prepared["source"]["yandex_disk"], "id": media.pk}]}}
     return media
 
 

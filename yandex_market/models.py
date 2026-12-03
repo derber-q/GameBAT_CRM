@@ -9,6 +9,7 @@ from django.core.validators import MinValueValidator, MaxValueValidator
 from django.db import models
 from django.db.models import Q
 from django.utils import timezone
+from .storage import YandexDiskStorage
 
 
 def json_field(**kwargs):
@@ -164,10 +165,72 @@ class CategorySchema(models.Model):
         return f"{self.name or self.schema.get('name') or 'Категория'} · {self.category_id}"
 
 
+class YandexCardDraft(models.Model):
+    """Локальная подготовка: наличие черновика не разрешает внешний обмен."""
+    integration = models.ForeignKey(Integration, on_delete=models.PROTECT, related_name="card_drafts")
+    cd = models.ForeignKey("catalog.CD", on_delete=models.PROTECT, null=True, blank=True, related_name="yandex_drafts")
+    tech = models.ForeignKey("catalog.Tech", on_delete=models.PROTECT, null=True, blank=True, related_name="yandex_drafts")
+    category_id = models.PositiveBigIntegerField(null=True, blank=True)
+    content = json_field(default=dict, blank=True)
+    parameters = json_field(default=list, blank=True)
+    sources = json_field(default=dict, blank=True)
+    review_required = json_field(default=list, blank=True)
+    status = models.CharField(max_length=16, default="draft", choices=[("draft", "Черновик"), ("queued", "Отправка запрошена")])
+    revision = models.PositiveIntegerField(default=1)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=(Q(cd__isnull=False, tech__isnull=True) | Q(cd__isnull=True, tech__isnull=False)), name="ym_draft_exact_product"),
+            models.UniqueConstraint(fields=["integration", "cd"], condition=Q(cd__isnull=False), name="ym_draft_unique_cd"),
+            models.UniqueConstraint(fields=["integration", "tech"], condition=Q(tech__isnull=False), name="ym_draft_unique_tech"),
+        ]
+
+    @property
+    def product(self):
+        return self.cd if self.cd_id else self.tech
+
+    @property
+    def product_kind(self):
+        return "cd" if self.cd_id else "tech"
+
+    @property
+    def is_new(self):
+        # ContentForm использует этот признак для подсказок габаритов из CRM.
+        return True
+
+
+class YandexDraftImage(models.Model):
+    draft = models.ForeignKey(YandexCardDraft, on_delete=models.PROTECT, related_name="images")
+    image = models.ImageField(upload_to="yandex/drafts/%Y/%m/", max_length=255, storage=YandexDiskStorage())
+    position = models.PositiveIntegerField(default=0)
+    source = json_field(default=dict, blank=True)
+    rights_status = models.CharField(max_length=40, default="review_required")
+    rights_confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+
+class YandexCardImport(models.Model):
+    """Недоверенный ZIP хранится закрыто до подтверждения конкретным сотрудником."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    draft = models.ForeignKey(YandexCardDraft, on_delete=models.PROTECT, related_name="imports")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    revision = models.PositiveIntegerField()
+    archive = models.FileField(upload_to="yandex/ai_imports/%Y/%m/", max_length=255, storage=YandexDiskStorage())
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    applied_at = models.DateTimeField(null=True, blank=True)
+
+
 class Media(models.Model):
     connection = models.ForeignKey(OfferConnection, on_delete=models.PROTECT, related_name="media")
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
-    image = models.ImageField(upload_to="yandex/products/%Y/%m/")
+    image = models.ImageField(upload_to="yandex/products/%Y/%m/", max_length=255, storage=YandexDiskStorage())
     position = models.PositiveIntegerField(default=0)
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)

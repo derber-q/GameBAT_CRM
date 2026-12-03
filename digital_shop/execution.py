@@ -19,7 +19,7 @@ from digital_sales.models import (BuyerBalanceChat, DigitalOrder, Supplier, Supp
     OrderReference, BalanceMovement, DigitalBot)
 from .models import ShopConfig, ShopChat, PurchaseIntent, BalanceHold, ResultDelivery, AuditEvent, Cart, CartLine
 from .services import write_lock, allocated
-from .public import result_dto, checked
+from .public import result_dto, checked, result_payload
 
 
 def alert(intent, category):
@@ -229,6 +229,14 @@ def reconcile(intent, response):
             raise APIError('purchase_identity_conflict')
         if line.confirmed_cost is not None and line.confirmed_cost != confirmed_cost:
             raise APIError('charge_changed')
+        from .models import ConfirmedRefund
+        if ConfirmedRefund.objects.filter(line=line).exists():
+            if row.get('status') != 'cancelled':
+                issues.append('status_after_refund')
+            continue
+        if line.settled_at and row.get('status') == 'cancelled':
+            issues.append('cancellation_after_settlement')
+            continue
         receipt=None
         if line.digital_order_id is None:
             adopted,receipt=adopt_hybrid(hybrid,line,purchase_id,confirmed_cost,actor)
@@ -255,11 +263,16 @@ def reconcile(intent, response):
         line.status = status if status in ('queued', 'processing', 'completed', 'active', 'cancelled') else 'unknown'
         if line.status == 'unknown':
             issues.append('unknown_status')
-        if line.status == 'cancelled':
-            # Отменённая внешняя строка сама по себе не доказывает возврат закупки.
-            issues.append('refund_unconfirmed')
         line.save()
         record_hybrid(hybrid,line,receipt)
+        if line.status == 'cancelled':
+            from .refunds import refund_cancelled_line
+            try:
+                refund_cancelled_line(actor=actor, line_id=line.pk,
+                    reason='Автоматический возврат: поставщик подтвердил отмену позиции в API.')
+            except ValidationError:
+                issues.append('refund_review')
+            continue
         if line.status in ('completed', 'active') and line.settled_at is None:
             if 'charge_exceeds_quote' in issues or 'unknown_order_status' in issues:
                 continue
@@ -291,6 +304,8 @@ def reconcile(intent, response):
         intent.state = 'processing'
     else:
         intent.state, intent.finished_at = 'done', timezone.now()
+    if not issues:
+        intent.error_category = ''
     if intent.finished_at:
         intent.encrypted_body = ''  # Запрос больше не повторяется; реквизиты удаляются из намерения.
         intent.cart.encrypted_credentials = ''
@@ -373,6 +388,7 @@ def process_one(*, client_factory=ProviderClient, renew=lambda: None):
     return True
 
 
+@sensitive_variables()
 def publish_result(client):
     row = ResultDelivery.objects.filter(state='queued').select_related('line__intent__cart').order_by('pk').first()
     if row is None:
@@ -396,8 +412,8 @@ def publish_result(client):
         if not isinstance(parts, list) or not 1 <= len(parts) <= 30 or row.progress_index >= len(parts):
             raise ValidationError('Нарушен состав выдачи.')
         for part in parts:
-            checked(part)
-        text = parts[row.progress_index]
+            result_payload(part)
+        message = result_payload(parts[row.progress_index])
     except (ValidationError, KeyError, TypeError, AttributeError):
         row.state = 'review'
         row.save(update_fields=['state'])
@@ -411,7 +427,7 @@ def publish_result(client):
         stored.save(update_fields=['state'])
     from telegram_bots.client import TelegramError
     try:
-        result = client.message(row.chat_id, text)
+        result = client.call('sendMessage', {'chat_id': row.chat_id, **message})
         if not isinstance(result, dict) or type(result.get('message_id')) is not int:
             raise TelegramError('invalid_response', uncertain=True)
     except TelegramError as exc:

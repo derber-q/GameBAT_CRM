@@ -4,7 +4,7 @@
 
 Справочник исходников и метаданных схемы, без рабочих записей/ключей. Перегенерация: `.venv/Scripts/python.exe scripts/build_technical_reference.py`.
 
-## HTML-шаблоны (207)
+## HTML-шаблоны (217)
 
 ### `resource_storefront/templates/resource_storefront/_card.html`
 
@@ -438,6 +438,12 @@
 
 Именованные действия: `integrations:bind`, `integrations:listings_refresh`, `integrations:rebind`, `nomenclature:cd_detail`, `nomenclature:tech_detail`.
 
+### `templates/integrations/product_form_error.html`
+
+Базовый шаблон: `base.html`.
+
+Именованные действия: `integrations:product_save`.
+
 ### `templates/integrations/rebind.html`
 
 Базовый шаблон: `base.html`.
@@ -464,6 +470,8 @@
 
 Части: `nomenclature/_field.html`.
 
+### `templates/nomenclature/_warehouse_fields.html`
+
 ### `templates/nomenclature/barcode_print.html`
 
 ### `templates/nomenclature/create.html`
@@ -478,7 +486,7 @@
 
 Базовый шаблон: `base.html`.
 
-Части: `integrations/_product_block.html`, `nomenclature/_barcode_formset.html`, `nomenclature/_field.html`, `nomenclature/_product_media.html`, `nomenclature/_product_options.html`, `yandex_market/_product_content.html`.
+Части: `integrations/_product_block.html`, `nomenclature/_barcode_formset.html`, `nomenclature/_field.html`, `nomenclature/_product_media.html`, `nomenclature/_product_options.html`, `nomenclature/_warehouse_fields.html`, `yandex_market/_product_drafts.html`.
 
 Именованные действия: `nomenclature:barcode_generate`, `nomenclature:list`, `nomenclature:product_delete`.
 
@@ -525,6 +533,10 @@
 Части: `orders/_operation_panel.html`.
 
 Именованные действия: `orders:add_catalog_items`, `orders:add_items`, `orders:adjust`, `orders:assign_trip`, `orders:complete`, `orders:confirm`, `orders:edit`, `orders:export`, `orders:export_suppliers`, `orders:list`, `orders:start_receiving`, `price:procurement_detail`, `supplies:detail`, `supplies:price_review`.
+
+### `templates/orders/_stock_supplier_choice.html`
+
+Части: `price/_supplier_offers.html`.
 
 ### `templates/orders/_trip_arrival.html`
 
@@ -618,7 +630,7 @@
 
 Базовый шаблон: `base.html`.
 
-Части: `price/_supplier_offers.html`.
+Части: `orders/_stock_supplier_choice.html`.
 
 Именованные действия: `orders:trip_detail`, `orders:upload`, `price:imports`.
 
@@ -1042,11 +1054,27 @@
 
 Именованные действия: `price:index`, `sales:detail`, `wholesale_bot:configuration`, `wholesale_bot:customer_action`, `wholesale_bot:original`, `wholesale_bot:retry`.
 
+### `templates/yandex_market/_draft_editor.html`
+
+Части: `nomenclature/_field.html`, `yandex_market/_draft_images.html`, `yandex_market/confirm.html`.
+
+Именованные действия: `yandex_market:connection`, `yandex_market:content_action`, `yandex_market:draft_categories`, `yandex_market:draft_category`, `yandex_market:draft_check`, `yandex_market:draft_export`, `yandex_market:draft_publish`, `yandex_market:draft_save`, `yandex_market:draft_status`, `yandex_market:draft_upload`.
+
+### `templates/yandex_market/_draft_images.html`
+
+Именованные действия: `yandex_market:disk_settings`, `yandex_market:draft_disk_images`, `yandex_market:draft_image`, `yandex_market:draft_images`.
+
 ### `templates/yandex_market/_product_content.html`
 
 Части: `yandex_market/confirm.html`.
 
 Именованные действия: `yandex_market:connection`, `yandex_market:content_action`, `yandex_market:dashboard`, `yandex_market:new_offer`.
+
+### `templates/yandex_market/_product_drafts.html`
+
+Части: `yandex_market/_draft_editor.html`.
+
+Именованные действия: `yandex_market:dashboard`.
 
 ### `templates/yandex_market/base.html`
 
@@ -1088,6 +1116,34 @@
 
 Именованные действия: `sales:detail`, `yandex_market:bind`, `yandex_market:connection`, `yandex_market:label_request`, `yandex_market:order`, `yandex_market:retry`, `yandex_market:settings`, `yandex_market:settings_new`, `yandex_market:sync`.
 
+### `templates/yandex_market/disk_settings.html`
+
+Базовый шаблон: `yandex_market/base.html`.
+
+Именованные действия: `yandex_market:settings`.
+
+### `templates/yandex_market/draft_categories.html`
+
+Базовый шаблон: `yandex_market/base.html`.
+
+Именованные действия: `yandex_market:draft_category`.
+
+### `templates/yandex_market/draft_import.html`
+
+Базовый шаблон: `yandex_market/base.html`.
+
+Части: `nomenclature/_field.html`.
+
+Именованные действия: `yandex_market:draft_image`, `yandex_market:draft_import_image`.
+
+### `templates/yandex_market/draft_publish.html`
+
+Базовый шаблон: `yandex_market/base.html`.
+
+Части: `nomenclature/_field.html`.
+
+Именованные действия: `yandex_market:pricing_settings`.
+
 ### `templates/yandex_market/error.html`
 
 Базовый шаблон: `yandex_market/base.html`.
@@ -1116,11 +1172,11 @@
 
 Базовый шаблон: `yandex_market/base.html`.
 
-Именованные действия: `yandex_market:check`, `yandex_market:notifications`, `yandex_market:pricing_settings`.
+Именованные действия: `yandex_market:check`, `yandex_market:disk_settings`, `yandex_market:notifications`, `yandex_market:pricing_settings`.
 
 ### `yandex_market/templates/yandex_market/object_list_widget.html`
 
-## JavaScript и CSS (104)
+## JavaScript и CSS (106)
 
 ### `browser_extensions/avito_check/background.js`
 
@@ -1145,6 +1201,10 @@ ReSOURCE: Связь расширения с ручным поиском CRM и 
 ### `browser_extensions/avito_check/order-presentation.js`
 
 Фотографии и фон строки Avito: без изменения данных и высоты исходной строки.
+
+### `browser_extensions/avito_check/order-products.js`
+
+Полный состав читается на странице самого заказа, а не по трём превью списка.
 
 ### `browser_extensions/avito_check/orders-background.js`
 
@@ -1326,7 +1386,7 @@ ReSOURCE: Ввод штрихкодов и добавление строк forms
 
 ### `static/js/consignment-actions.js`
 
-ReSOURCE: Действия конкретной партии stock_id, вознаграждение/возврат/продажа и защита повторной отправки.
+ReSOURCE: объединённые строки с сохранением исходных партий и защитой повторов.
 
 ### `static/js/consignment-transfer.js`
 
@@ -1512,6 +1572,10 @@ ReSOURCE: Клиентское предупреждение о наценке; �
 
 Локальный статус и отдельный звуковой канал. GET не запускает обработчики.
 
+### `static/js/yandex-drafts.js`
+
+ReSOURCE: локальный порядок фотографий и предупреждение о несохранённом тексте.
+
 ### `static/js/yandex-market.js`
 
 ReSOURCE: Формы FBS и упаковка; входящие параметры/доступные действия повторно валидирует сервер.
@@ -1532,7 +1596,7 @@ ReSOURCE: Каталог, корзина и оформление оптовой/
 
 ReSOURCE: Оформление дизайн-токенов витрин. Стили не заменяют серверные учётные проверки.
 
-## Тесты Python/CJS и браузерные проверки (306)
+## Тесты Python/CJS и браузерные проверки (321)
 
 ### `GameBAT_CRM/test_guard.py`
 
@@ -1546,6 +1610,8 @@ Python/C-кода. Отдельная инфраструктурная сеть 
 ### `browser_extensions/avito_check/test_background.cjs`
 
 ### `browser_extensions/avito_check/test_cards.cjs`
+
+### `browser_extensions/avito_check/test_order_products.cjs`
 
 ### `browser_extensions/avito_check/test_orders_background.cjs`
 
@@ -1607,11 +1673,19 @@ Python/C-кода. Отдельная инфраструктурная сеть 
 
 Явно запускаемая браузерная проверка скачивания на отдельной тестовой БД.
 
+### `consignment/grouped_browser_checks.py`
+
+Браузерная проверка объединённой строки на отдельной тестовой БД.
+
 ### `consignment/test_actions_js.cjs`
 
 ### `consignment/test_excel.py`
 
 Проверки выгрузки реализации: права, реальные остатки, партии и отсутствие затрат.
+
+### `consignment/test_grouped_lots.py`
+
+Объединённое отображение не стирает партии и историю их списания.
 
 ### `consignment/test_opening_balances.py`
 
@@ -1842,11 +1916,31 @@ ZIP проверяется и публикуется явно; файловые 
 
 Сценарии пополнения из Telegram; сеть и рабочие ключи не используются.
 
+### `digital_sales/test_request_captions.py`
+
+В заявке используется подпись к фотографии; сама фотография поставщику не передаётся.
+
+### `digital_sales/test_request_manual.py`
+
+Ручное оформление: синтетические заказы, прежние деньги/outbox, никакой реальной сети.
+
+### `digital_sales/test_request_prompt_retry.py`
+
+Повторяется только приглашение к вводу; закупки и выдача остаются однократными.
+
+### `digital_sales/test_request_responsiveness.py`
+
+Команды не ждут рассылки карточек и фоновой сверки API; сеть подменена.
+
 ### `digital_sales/test_settings.py`
 
 Отдельная SQLite для параллельной профильной проверки, не рабочая CRM.
 
 ### `digital_sales/test_staff_and_web.py`
+
+### `digital_sales/test_supplier_operations.py`
+
+Квитанции меняют только счёт поставщика; уведомления идут только сотрудникам Digital.
 
 ### `digital_sales/test_topup_receipts.py`
 
@@ -1869,6 +1963,10 @@ ZIP проверяется и публикуется явно; файловые 
 ### `digital_shop/test_recovery.py`
 
 Восстановление после неопределённого POST и выдачи. Реальные API не используются.
+
+### `digital_shop/test_result_formatting.py`
+
+Оформление выдачи не меняет реквизиты и не обходит проверку конфиденциальности.
 
 ### `integrations/notification_browser_checks.py`
 
@@ -2465,6 +2563,10 @@ MV3 Chromium с подменённым Avito: форма, связь прода�
 
 Единственная команда в кнопке Telegram; реальные запросы не выполняются.
 
+### `telegram_bots/test_digital_retirement.py`
+
+Старые цифровые кнопки CRM-бота не выполняют операции и не дублируют Digital.
+
 ### `telegram_bots/test_migrations.py`
 
 Расширение очереди сохраняет прежние задания и привязки; только тестовая SQLite.
@@ -2507,7 +2609,27 @@ Polling и конкуренция на отдельной тестовой БД,
 
 Синтетические пользователи/Excel; Telegram и рабочие ключи не используются.
 
+### `yandex_market/test_ai_archives.py`
+
+Негативные сценарии ZIP/JSON и подмена идентичности. Не запускались при подготовке.
+
 ### `yandex_market/test_boxes_js.cjs`
+
+### `yandex_market/test_card_drafts.py`
+
+Контракты подготовки карточек. Запуск отложен по поручению владельца.
+
+### `yandex_market/test_disk.py`
+
+Изолированные проверки структуры Диска; HTTP полностью подменён.
+
+### `yandex_market/test_disk_storage.py`
+
+Проверки внешних ссылок и отказа от локальной записи; все файлы фиктивные.
+
+### `yandex_market/test_draft_publication.py`
+
+Подтверждённая сумма FBS, стабильный offerId и выключенная продажа.
 
 ### `yandex_market/test_fbs_pricing.py`
 
@@ -2525,7 +2647,7 @@ PDF готовится отдельно от печати и хранится д
 
 Проверки на изолированной БД и подменённом API; рабочие ключи не используются.
 
-## Миграции (222)
+## Миграции (226)
 
 ### `accounts/migrations/0001_initial.py`
 
@@ -2936,6 +3058,10 @@ PDF готовится отдельно от печати и хранится д
 ### `digital_sales/migrations/0013_retail_final_price.py`
 
 Зависимости: `[('digital_sales', '0012_retail_request_chats'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
+
+### `digital_sales/migrations/0014_manual_request_drafts.py`
+
+Зависимости: `[('digital_sales', '0013_retail_final_price'), ('sales', '0041_avitobrowserorder_items'), ('telegram_bots', '0003_digital_price_catalog')]`.
 
 ### `digital_shop/migrations/0001_initial.py`
 
@@ -3369,6 +3495,10 @@ PDF готовится отдельно от печати и хранится д
 
 Зависимости: `[('sales', '0039_prepayment_account'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
 
+### `sales/migrations/0041_avitobrowserorder_items.py`
+
+Зависимости: `[('sales', '0040_sale_label_print_job')]`.
+
 ### `supplies/migrations/0001_initial.py`
 
 Зависимости: `[('catalog', '0001_initial'), ('partners', '0001_initial'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
@@ -3491,7 +3621,19 @@ PDF готовится отдельно от печати и хранится д
 
 Зависимости: `[('yandex_market', '0006_offerconnection_exchange_defaults')]`.
 
-## Management commands (37)
+### `yandex_market/migrations/0008_card_drafts.py`
+
+Только новая структура черновиков; рабочие данные не переносятся.
+
+Зависимости: `[('yandex_market', '0007_label_cache_signature'), ('catalog', '0033_hide_from_wholesale_price'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
+
+### `yandex_market/migrations/0009_disk_media_storage.py`
+
+Ссылки изображений и AI ZIP на Диск; перенос содержимого выполняется отдельно.
+
+Зависимости: `[('yandex_market', '0008_card_drafts')]`.
+
+## Management commands (39)
 
 ### `cash/management/commands/verify_cash.py`
 
@@ -3632,3 +3774,11 @@ Windows-исполнитель печати ярлыков. Подтверждё
 ### `yandex_market/management/commands/configure_yandex_market.py`
 
 Первичная настройка отключённого подключения; только чтение внешнего API.
+
+### `yandex_market/management/commands/move_yandex_media_to_disk.py`
+
+Перенос только файлов Маркета с проверкой Диска и сохранением исходников для отката.
+
+### `yandex_market/management/commands/purge_yandex_ai_previews.py`
+
+Очистка только истёкших технических ZIP; история импорта сохраняется.

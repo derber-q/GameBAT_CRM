@@ -1,0 +1,46 @@
+{% extends 'yandex_market/base.html' %}
+{% block heading %}Яндекс Диск · {{ integration.name }}{% endblock %}
+{% block market_content %}
+{% if error %}<div class="panel errorlist" role="alert">{{ error }}</div>{% endif %}
+<section class="panel stacked-form">
+  <h2>Фотографии магазина</h2>
+  {% if disk.enabled %}<p>Подключён аккаунт: <strong>{{ disk.login }}</strong>. {% if disk.expired %}Доступ истёк, подключите его заново.{% else %}Фотографии можно загружать из карточек товаров.{% endif %}</p>{% else %}<p>Аккаунт Диска пока не подключён. Используйте аккаунт магазина, который работает с Маркетом.</p>{% endif %}
+  <p>В Диске: <strong>Приложения → название приложения → ReSOURCE_Market → папка карточки</strong>.</p>
+  <pre>ReSOURCE_Market/
+  GB-CD-469/
+    фотография.png
+  GB-TECH-125/
+    фотография.png</pre>
+  <p>Фотографии Маркета сразу загружаются на Диск. В CRM сохраняются ссылки, порядок и сведения о правах. AI ZIP для предпросмотра хранится в закрытой подпапке _ai_imports на Диске. Новые версии фото получают новые имена; старые ссылки сохраняются. Внешние ссылки из карточки передаются Маркету отдельно.</p>
+</section>
+{% if pending_login %}
+<section class="panel stacked-form"><h2>Проверьте аккаунт</h2>
+  <p>Яндекс подтвердил аккаунт: <strong>{{ pending_login }}</strong>.</p>
+  <form method="post" class="stacked-form">{% csrf_token %}<input type="hidden" name="action" value="connect">
+    <label><input type="checkbox" name="confirm_account" value="yes" required> Это аккаунт магазина. Разрешаю CRM хранить выбранные фотографии товаров и открывать к ним доступ по ссылке для Яндекс Маркета.</label>
+    <button class="button">Подключить этот аккаунт</button>
+  </form>
+  <form method="post">{% csrf_token %}<input type="hidden" name="action" value="cancel"><button class="button button-secondary">Выбрать другой аккаунт</button></form>
+</section>
+{% else %}
+<section class="panel stacked-form"><h2>Подключение аккаунта магазина</h2>
+  <ol>
+    <li>Откройте <a href="https://oauth.yandex.ru/" target="_blank" rel="noopener noreferrer">Яндекс OAuth</a> под аккаунтом магазина и создайте приложение для CRM.</li>
+    <li>В платформе «Веб-сервисы» задайте Redirect URI: <code>https://oauth.yandex.ru/verification_code</code>.</li>
+    <li>Добавьте права <code>cloud_api:disk.app_folder</code> (папка приложения) и <code>login:info</code> (имя аккаунта). Скопируйте ClientID в поле ниже.</li>
+    <li>Нажмите «Открыть Яндекс». Проверьте аккаунт в новой вкладке, разрешите доступ и скопируйте показанный код целиком. Вернитесь сюда и введите код.</li>
+  </ol>
+  <form method="post" target="_blank" rel="noopener" class="stacked-form">{% csrf_token %}<input type="hidden" name="action" value="start">
+    <label>ClientID приложения магазина<input name="client_id" value="{{ client_id }}" maxlength="32" pattern="[a-fA-F0-9]{32}" autocomplete="off" required></label>
+    <button class="button">Открыть Яндекс для авторизации</button>
+  </form>
+  <p>Пароль аккаунта и ClientSecret CRM не запрашивает. Код действует 10 минут.</p>
+  <form method="post" class="stacked-form">{% csrf_token %}<input type="hidden" name="action" value="exchange">
+    <label>Код со страницы Яндекса<input name="code" pattern="([0-9]{7}|[A-Za-z0-9]{16})" minlength="7" maxlength="16" autocomplete="one-time-code" required></label>
+    <button class="button">Проверить аккаунт по коду</button>
+  </form>
+</section>
+{% endif %}
+{% if disk.enabled %}<section class="panel"><form method="post" class="stacked-form">{% csrf_token %}<input type="hidden" name="action" value="disconnect"><label><input type="checkbox" name="confirm_disconnect" value="yes" required> Отключить CRM от этого Диска</label><button class="button button-secondary">Отключить Диск</button></form><p>Чтобы отозвать доступ полностью, удалите разрешение приложения в Яндекс ID. Фотографии CRM с Диска не удаляет.</p></section>{% endif %}
+<a href="{% url 'yandex_market:settings' integration.pk %}">Вернуться к настройкам Маркета</a>
+{% endblock %}

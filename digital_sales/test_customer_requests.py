@@ -22,6 +22,305 @@ from .test_parser import checklist
 
 
 class CustomerWorkflowTests(TestCase):
+    def _photo_before_ready(self,*,legacy=False,document=False,downloaded=True,
+            text='PS Deluxe 12 мес на существующий аккаунт\nsample@example.invalid',new_account=False):
+        import base64
+        from io import BytesIO
+        from PIL import Image
+        from .models import SupplierMessage
+        request=self.sent_request(text)
+        rows='● Новый аккаунт · 45 руб\n● PS Deluxe 12 Мес. · 844 руб | #6099' if new_account else '● PS Deluxe 12 Мес. · 844 руб | #6099'
+        order=self.supplier_order(request,rows=rows,total='889' if new_account else '844')
+        # Чек-лист может штатно установить начальную сверку поставщика.
+        # Фото, готовность и обновление карточек не должны менять этот журнал.
+        movements=list(BalanceMovement.objects.values_list('pk','delta'))
+        source_id=order.messages.get(kind='checklist').message_id
+        self.event('Скриншот ошибки входа. PanYanStore, 9285 руб',sender=55,chat=-100123,kind='supergroup',reply=source_id)
+        event=SupplierMessage.objects.filter(order=order,kind='data').latest('pk')
+        bitmap=BytesIO();Image.new('RGB',(8,8),'white').save(bitmap,'JPEG')
+        payload=decrypt(event.encrypted_payload)
+        payload['file']={'file_id':'synthetic-photo','file_size':len(bitmap.getvalue()),
+            'file_name':'codes.pdf' if document else None,'mime_type':'application/pdf' if document else None}
+        if not legacy:payload['file_kind']='document' if document else 'photo'
+        if downloaded:payload['attachments']=[{'name':'file','mime':'application/octet-stream','data':base64.b64encode(bitmap.getvalue()).decode()}]
+        event.encrypted_payload=encrypt(payload);event.attachment_state='done' if downloaded else 'pending';event.save()
+        self.event('✅ Ваш заказ #6099 готов!\n• PS Deluxe — СНГ, 12 мес.',sender=55,chat=-100123,kind='supergroup',reply=source_id)
+        request.refresh_from_db();order.refresh_from_db()
+        self.assertEqual(list(BalanceMovement.objects.values_list('pk','delta')),movements)
+        self.photo_balance_snapshot=movements
+        return request,order,event,bitmap.getvalue()
+
+    def test_earlier_service_photo_does_not_hide_sale_button_after_trusted_completion(self):
+        request,order,photo,_=self._photo_before_ready()
+        self.assertEqual(request.result_status,'ready')
+        self.assertTrue(service.can_create_sale(request))
+        self.assertIn('Создать продажу',str(service.controls(request)))
+        public='\n'.join(decrypt(request.encrypted_result)['parts'])
+        for hidden in ('PanYanStore','9285','Скриншот','ошибки входа'):self.assertNotIn(hidden,public)
+        self.assertIn('Заказ выполнен',public)
+        self.assertEqual(decrypt(request.encrypted_result)['intermediate_photo_ids'],[photo.pk])
+        self.assertIsNone(order.sale_id)
+        self.assertEqual(list(BalanceMovement.objects.values_list('pk','delta')),self.photo_balance_snapshot)
+        self.assertFalse(request.deliveries.filter(kind__in=['customer_result','customer_receipt']).exists())
+
+    def test_legacy_service_photo_is_recognized_from_stored_image(self):
+        request,order,_,_=self._photo_before_ready(legacy=True)
+        self.assertTrue(service.can_create_sale(request))
+
+    def test_existing_account_backup_codes_do_not_mean_purchase_of_a_code(self):
+        request,order,_,_=self._photo_before_ready(legacy=True,
+            text='Купить PS Deluxe на существующий аккаунт sample@example.invalid\nРезервные коды: SYNTHETIC')
+        self.assertTrue(service.can_create_sale(request))
+
+    def test_documents_and_new_account_photos_still_require_result_review(self):
+        request,order,_,_=self._photo_before_ready(document=True)
+        self.assertEqual(request.result_status,'review');self.assertFalse(service.can_create_sale(request))
+
+    def test_new_account_photo_never_replaces_required_credentials(self):
+        request,order,_,_=self._photo_before_ready(new_account=True,text='PS Deluxe 12 мес на новый аккаунт')
+        self.assertEqual(request.result_status,'review');self.assertFalse(service.can_create_sale(request))
+
+    def test_code_order_photo_is_not_treated_as_service_progress(self):
+        request,order,_,_=self._photo_before_ready(text='Код PS Deluxe 12 мес на аккаунт sample@example.invalid')
+        self.assertEqual(request.result_status,'review');self.assertFalse(service.can_create_sale(request))
+
+    def test_late_photo_download_refreshes_request_and_buttons_without_money(self):
+        from .worker import download_one
+        request,order,photo,bitmap=self._photo_before_ready(legacy=True,downloaded=False)
+        self.assertEqual(request.result_status,'review')
+        self.client.download.return_value=bitmap
+        download_one(self.client,self.owner)
+        request.refresh_from_db();order.refresh_from_db()
+        self.assertEqual(request.result_status,'ready');self.assertTrue(service.can_create_sale(request))
+        self.assertIsNone(order.sale_id)
+        self.assertEqual(list(BalanceMovement.objects.values_list('pk','delta')),self.photo_balance_snapshot)
+
+    def test_photo_after_completion_is_not_automatically_dismissed(self):
+        from .request_results import prepare_result
+        request,order,photo,_=self._photo_before_ready()
+        photo.occurred_at=timezone.now()+timedelta(seconds=30);photo.save(update_fields=['occurred_at'])
+        with self.assertRaisesMessage(ValidationError,'Вложение результата'):
+            prepare_result(order,request.number)
+
+    def test_unverified_photo_still_requires_review(self):
+        from .request_results import prepare_result
+        request,order,photo,_=self._photo_before_ready()
+        photo.parsed={**photo.parsed,'unverified_forward':True};photo.save(update_fields=['parsed'])
+        with self.assertRaisesMessage(ValidationError,'Автор результата'):
+            prepare_result(order,request.number)
+
+    def test_photo_without_fulfillment_does_not_enable_sale(self):
+        from .request_results import prepare_result
+        request,order,photo,_=self._photo_before_ready()
+        order.goods_received=False;order.save(update_fields=['goods_received'])
+        with self.assertRaisesMessage(ValidationError,'Вложение результата'):
+            prepare_result(order,request.number)
+
+    def test_existing_photo_fingerprint_is_reused_after_type_metadata_is_added(self):
+        import hashlib,json
+        from .models import SupplierMessage
+        request=self.sent_request('PS Deluxe на существующий аккаунт sample@example.invalid')
+        order=self.supplier_order(request)
+        reply=order.messages.get(kind='checklist').message_id
+        self.sequence+=1
+        source={'message_id':self.sequence,'date':int(timezone.now().timestamp()),
+            'chat':{'id':-100123,'type':'supergroup'},'from':{'id':55},
+            'caption':'Промежуточный снимок','reply_to_message':{'message_id':reply},
+            'photo':[{'file_id':'test-photo','file_unique_id':'unique','file_size':20}]}
+        payload={'text':'Промежуточный снимок','forward_origin':{},'attachments':[],
+            'file':{key:source['photo'][0].get(key) for key in ('file_id','file_unique_id','file_size','file_name','mime_type')}}
+        SupplierMessage.objects.create(supplier=self.supplier,order=order,chat_id=-100123,message_id=self.sequence,
+            sender_id=55,occurred_at=timezone.now(),kind='data',parsed={'numbers':['6099']},
+            encrypted_payload=encrypt(payload),fingerprint=hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False).encode()).hexdigest())
+        count=SupplierMessage.objects.count()
+        update={'update_id':self.sequence,'message':source}
+        accept_update(update,owner=self.owner)
+        self.assertEqual(SupplierMessage.objects.count(),count)
+
+    def test_saved_compact_reply_can_be_recovered_without_another_supplier_order_or_sale(self):
+        from .recovery import recover_lifecycle_message
+        from .models import SupplierPurchase
+        request=self.sent_request()
+        order=self.supplier_order(request)
+        checklist_id=order.messages.get(kind='checklist').message_id
+        with patch('digital_sales.ingestion.parse',return_value=None):
+            self.event('✅ @GameBAT_Store | #6099 готов | Показать ✅\n• PS Deluxe — СНГ, 12 мес.\nПо вопросам: @YanPtach',
+                sender=55,chat=-100123,kind='supergroup',reply=checklist_id)
+        message=order.messages.latest('pk')
+        self.assertEqual(message.kind,'data')
+        movements=list(BalanceMovement.objects.values_list('pk','delta'))
+        for unused in range(2):
+            recover_lifecycle_message(actor=self.user,message_id=message.pk)
+        request.refresh_from_db(); message.refresh_from_db(); order.refresh_from_db()
+        self.assertTrue(order.goods_received); self.assertEqual(message.kind,'goods')
+        self.assertEqual(request.state,'ready'); self.assertEqual(request.result_status,'ready')
+        self.assertEqual(DigitalOrder.objects.count(),1); self.assertEqual(SupplierPurchase.objects.count(),1)
+        self.assertIsNone(order.sale_id)
+        self.assertEqual(list(BalanceMovement.objects.values_list('pk','delta')),movements)
+        self.assertFalse(request.deliveries.filter(kind__in=['customer_result','customer_receipt']).exists())
+
+    def test_compact_fulfillment_after_checklist_edit_makes_request_ready_without_sale_or_disclosure(self):
+        request=self.sent_request('Пополнение турецкого аккаунта 1000 лир')
+        created=self.event('⏳ Заказ #10733 принят в работу!',sender=55,chat=-100123,kind='supergroup',reply=request.supplier_message_id)
+        source_id=created['message']['message_id']
+        text=checklist('• Игра PS · 1000 · 2029 руб | #10733','2029','105460').replace('🇷🇺','🇹🇷')
+        self.event(text.replace('✅ Выполнено','⏳ В работе'),sender=55,chat=-100123,kind='supergroup',reply=request.supplier_message_id,edit_id=source_id)
+        self.event(text,sender=55,chat=-100123,kind='supergroup',reply=request.supplier_message_id,edit_id=source_id)
+        request.refresh_from_db(); self.assertEqual(request.state,'linked')
+        order=request.digital_order
+        movements=list(BalanceMovement.objects.values_list('pk','delta'))
+        event=self.event('✅ @GameBAT_Store | #10733 готов | Показать ✅\n\n• Игра PS — 🇹🇷 Турция, 1000 вал.\n\nПо вопросам: @YanPtach',
+            sender=55,chat=-100123,kind='supergroup',reply=source_id)
+        request.refresh_from_db(); order.refresh_from_db()
+        self.assertTrue(order.goods_received); self.assertEqual(order.state,'ready')
+        self.assertEqual(request.state,'ready'); self.assertEqual(request.result_status,'ready')
+        self.assertEqual(DigitalOrder.objects.count(),1)
+        self.assertEqual(request.digital_order_id,order.pk)
+        self.assertFalse(order.messages.filter(kind='data').exists())
+        result=str(decrypt(request.encrypted_result))
+        for secret in ('YanPtach','2029','105460','10733'): self.assertNotIn(secret,result)
+        accept_update(event,owner=self.owner)
+        self.assertEqual(DigitalOrder.objects.count(),1)
+        self.assertEqual(list(BalanceMovement.objects.values_list('pk','delta')),movements)
+        self.assertFalse(request.deliveries.filter(kind__in=['customer_result','customer_receipt']).exists())
+
+    def test_cancelled_sent_request_card_preserves_truth_about_supplier_delivery(self):
+        request=self.sent_request()
+        request.state='cancelled'; request.save(update_fields=['state'])
+        text=service.order_card(request)['text']
+        self.assertIn('История отправки поставщику сохранена',text)
+        self.assertNotIn('Поставщику не отправлена',text)
+
+    def test_customer_request_automatically_queues_and_sends_once_without_confirmation(self):
+        request=self.request()
+        self.assertEqual(request.state,'sending')
+        self.assertIsNone(request.approved_by_id)
+        self.assertNotIn('Принять и отправить',str(service.order_card(request)))
+        self.assertEqual(delivery.card_type(service.order_card(request)),'order')
+        self.assertNotIn('требует проверки',service.order_card(request)['text'])
+        self.client.call.assert_not_called()  # Приём сообщения только сохраняет очередь.
+        self.drain(); request.refresh_from_db()
+        self.assertEqual(request.state,'sent')
+        self.callback(request,'send'); self.drain()
+        outgoing=[call.args[1] for call in self.client.call.call_args_list
+                  if call.args[0]=='sendMessage' and call.args[1]['chat_id']==-100123]
+        self.assertEqual(len(outgoing),1)
+        self.assertEqual(outgoing[0],{'chat_id':-100123,'text':f'Номер заказа: {request.number}\n\nPS Deluxe 12 мес'})
+        self.assertFalse(DigitalOrder.objects.exists()); self.assertFalse(BalanceMovement.objects.exists())
+
+    def test_retail_price_automatically_sends_without_exposing_customer_price(self):
+        request=self.retail_request(price=None)
+        self.assertFalse(request.deliveries.filter(kind='supplier_order').exists())
+        self.event('0',chat=-777,kind='supergroup')
+        self.event('19990',sender=89,chat=-777,kind='supergroup')
+        self.assertFalse(request.deliveries.filter(kind='supplier_order').exists())
+        update=self.event('19 990,50 ₽',chat=-777,kind='supergroup')
+        accept_update(update,owner=self.owner)
+        request.refresh_from_db()
+        self.assertEqual(request.final_price,Decimal('19990.50')); self.assertEqual(request.state,'sending')
+        self.drain(); request.refresh_from_db()
+        outgoing=[call.args[1] for call in self.client.call.call_args_list if call.args[1].get('chat_id')==-100123]
+        self.assertEqual(len(outgoing),1)
+        self.assertNotIn('19990',outgoing[0]['text'])
+        self.assertFalse(BalanceMovement.objects.exists())
+
+    def test_automatic_sending_does_not_depend_on_employee_opening_private_bot(self):
+        CustomerRequestStaff.objects.all().delete()
+        self.access.allowed=False; self.access.save()
+        request=self.request(); self.drain(); request.refresh_from_db()
+        self.assertEqual(request.state,'sent')
+        self.assertIsNone(request.deliveries.get(kind='supplier_order').access_id)
+        self.assertFalse(any(call.args[1].get('chat_id')==123 for call in self.client.call.call_args_list))
+
+    def test_automatic_supplier_send_rechecks_customer_binding(self):
+        request=self.request()
+        self.chat.buyer=Buyer.objects.create(name='Changed binding'); self.chat.save()
+        self.drain(); request.refresh_from_db()
+        self.assertFalse(any(call.args[1].get('chat_id')==-100123 for call in self.client.call.call_args_list))
+        self.assertEqual(request.deliveries.get(kind='supplier_order').state,'revoked')
+
+    def test_automatic_supplier_send_stops_if_target_configuration_changes(self):
+        request=self.request()
+        config=CustomerRequestConfig.objects.get(pk=1)
+        self.supplier.chat_ids.append(-100456); self.supplier.save()
+        config.supplier_chat_id=-100456; config.save()
+        self.drain()
+        self.assertFalse(any(call.args[1].get('chat_id') in (-100123,-100456) for call in self.client.call.call_args_list))
+        self.assertEqual(request.deliveries.get(kind='supplier_order').state,'revoked')
+
+    def test_automatic_uncertain_send_never_repeats_after_restart_or_old_button(self):
+        request=self.request()
+        def send(method,payload):
+            if payload.get('chat_id')==-100123: raise TelegramError('timeout',uncertain=True)
+            return {'message_id':1000}
+        self.client.call.side_effect=send
+        self.drain(); request.refresh_from_db()
+        self.assertEqual(request.state,'send_uncertain')
+        delivery.recover(self.owner); self.callback(request,'send'); self.drain()
+        self.assertEqual(sum(call.args[1].get('chat_id')==-100123 for call in self.client.call.call_args_list),1)
+
+    def test_edit_before_automatic_send_replaces_only_unsent_order(self):
+        request=self.request('Original request')
+        self.event('Updated request',edit_id=request.original_message_id)
+        request.refresh_from_db(); self.assertEqual(request.state,'sending')
+        self.drain(); request.refresh_from_db()
+        self.assertEqual(request.deliveries.filter(kind='supplier_order').count(),1)
+        outgoing=[call.args[1]['text'] for call in self.client.call.call_args_list if call.args[1].get('chat_id')==-100123]
+        self.assertEqual(outgoing,[f'Номер заказа: {request.number}\n\nUpdated request'])
+        self.event('After sending',edit_id=request.original_message_id); self.drain(); request.refresh_from_db()
+        self.assertEqual(request.state,'changed')
+        self.assertEqual(sum(call.args[1].get('chat_id')==-100123 for call in self.client.call.call_args_list),1)
+
+    def test_existing_manual_review_is_not_automatically_sent_on_worker_start(self):
+        request=self.legacy_review_request()
+        delivery.refresh_existing_cards(); delivery.ensure_menus(); self.drain(); request.refresh_from_db()
+        self.assertEqual(request.state,'review')
+        self.assertFalse(request.deliveries.filter(kind='supplier_order').exists())
+        self.assertFalse(any(call.args[1].get('chat_id')==-100123 for call in self.client.call.call_args_list))
+
+    def test_automatic_marker_is_required_to_send_without_manual_authorization(self):
+        request=self.request()
+        row=request.deliveries.get(kind='supplier_order')
+        payload=decrypt(row.encrypted_payload); payload.pop(service.AUTOMATIC_SEND_KEY)
+        row.encrypted_payload=encrypt(payload); row.save(update_fields=['encrypted_payload'])
+        self.drain(); row.refresh_from_db()
+        self.assertEqual(row.state,'revoked')
+        self.assertFalse(any(call.args[1].get('chat_id')==-100123 for call in self.client.call.call_args_list))
+
+    def test_automatic_retail_send_rechecks_final_price_before_network(self):
+        request=self.retail_request()
+        request.final_price=None; request.save(update_fields=['final_price'])
+        self.drain()
+        self.assertEqual(request.deliveries.get(kind='supplier_order').state,'revoked')
+        self.assertFalse(any(call.args[1].get('chat_id')==-100123 for call in self.client.call.call_args_list))
+
+    def test_automatic_supplier_reply_does_not_bypass_revoked_staff_rights(self):
+        request=self.request(); self.drain(); request.refresh_from_db()
+        self.access.allowed=False; self.access.save()
+        order=self.supplier_order(request); request.refresh_from_db()
+        self.assertIsNone(request.digital_order_id)
+        self.assertIsNone(order.buyer_id); self.assertIsNone(order.sale_id)
+        self.assertFalse(request.deliveries.filter(kind='customer_result').exists())
+
+    def test_supplier_message_without_customer_request_cannot_be_sent(self):
+        row=service.enqueue('supplier_order','synthetic-without-request',-100123,
+            payload={'text':'Synthetic',service.AUTOMATIC_SEND_KEY:True})
+        self.drain(); row.refresh_from_db()
+        self.assertEqual(row.state,'revoked'); self.client.call.assert_not_called()
+
+    def test_edit_during_automatic_send_never_repeats_supplier_request(self):
+        request=self.request('Original request')
+        def send(method,payload):
+            if payload.get('chat_id')==-100123:
+                self.event('Changed during delivery',edit_id=request.original_message_id)
+            return {'message_id':1000+CustomerRequestMessage.objects.filter(state='sent').count()}
+        self.client.call.side_effect=send
+        self.drain(); request.refresh_from_db()
+        self.assertEqual(request.state,'changed')
+        self.assertEqual(request.deliveries.get(kind='supplier_order').state,'sent')
+        sent=[call.args[1]['text'] for call in self.client.call.call_args_list if call.args[1].get('chat_id')==-100123]
+        self.assertEqual(sent,[f'Номер заказа: {request.number}\n\nOriginal request'])
+
     def xbox_account_card(self):
         return ('📌 Регион: 🎮 Xbox США\n💰 Цена покупки: 32 руб\n📅 Дата покупки: '+timezone.now().date().isoformat()+
             '\n\n📝 Данные аккаунта:\nxbox-owner@example.invalid;SyntheticXb&2026!\n\n📞 Поддержка: @YanPtach')
@@ -62,7 +361,7 @@ class CustomerWorkflowTests(TestCase):
             with self.subTest(invalid=invalid): self.assertRaises(ValidationError,account_values,invalid)
         text='xbox-owner@example.invalid;SyntheticXb&2026!'
         self.assertEqual(credential_blocks({'entities':[{'type':'pre','offset':0,'length':len(text)}]},text),[text])
-    def test_staff_can_quote_retail_before_supplier_order_and_then_approve(self):
+    def test_staff_can_quote_retail_before_supplier_order_and_automatically_send(self):
         request=self.retail_request(price=None)
         card=service.order_card(request)
         self.assertIn('Указать цену',str(card['reply_markup']))
@@ -71,12 +370,12 @@ class CustomerWorkflowTests(TestCase):
         self.event('0',sender=123,chat=123,kind='private'); request.refresh_from_db()
         self.assertEqual(request.state,'awaiting_price')
         self.event('19990',sender=123,chat=123,kind='private'); request.refresh_from_db()
-        self.assertEqual(request.final_price,Decimal('19990')); self.assertEqual(request.state,'review')
+        self.assertEqual(request.final_price,Decimal('19990')); self.assertEqual(request.state,'sending')
         self.assertIsNone(request.digital_order_id)
         self.assertFalse(DigitalOrder.objects.exists()); self.assertFalse(BalanceMovement.objects.exists())
         saved=CustomerRequestMessage.objects.get(event_key__startswith='request:price_saved:')
-        self.assertIn('Принять и отправить',str(decrypt(saved.encrypted_payload)['reply_markup']))
-        self.assertIn('Изменить цену',str(service.order_card(request)['reply_markup']))
+        self.assertNotIn('Принять и отправить',str(decrypt(saved.encrypted_payload)['reply_markup']))
+        self.assertFalse(service.can_price_before_send(request))
         ack=decrypt(CustomerRequestMessage.objects.get(request=request,kind='customer_ack').encrypted_payload)
         self.assertIn(request.number,ack['text']); self.assertNotIn('Укажите конечную цену',ack['text'])
         self.callback(request,'send'); self.drain(); request.refresh_from_db()
@@ -100,11 +399,12 @@ class CustomerWorkflowTests(TestCase):
         self.assertEqual(request.final_price,Decimal('900'))
         self.assertIsNone(CustomerRequestStaff.objects.get(access=self.access).price_request_id)
         self.callback(request,'price'); self.event('1200',sender=123,chat=123,kind='private'); request.refresh_from_db()
-        self.assertEqual(request.final_price,Decimal('1200'))
+        self.assertEqual(request.final_price,Decimal('900'))
+        self.assertFalse(service.can_price_before_send(request))
 
     def test_cancelled_or_already_sent_retail_request_cannot_be_requoted_before_send(self):
         for cancelled in (True,False):
-            request=self.retail_request()
+            request=self.retail_request(price=None if cancelled else '999')
             self.callback(request,'cancel' if cancelled else 'send'); request.refresh_from_db()
             self.assertFalse(service.can_price_before_send(request))
             self.assertRaises(ValidationError,service.save_request_price,actor=self.user,
@@ -122,7 +422,7 @@ class CustomerWorkflowTests(TestCase):
             self.event(bad,chat=-777,kind='supergroup'); request.refresh_from_db()
             self.assertEqual(request.state,'awaiting_price')
         self.event('19 990,50 ₽',chat=-777,kind='supergroup'); request.refresh_from_db()
-        self.assertEqual(request.final_price,Decimal('19990.50')); self.assertEqual(request.state,'review')
+        self.assertEqual(request.final_price,Decimal('19990.50')); self.assertEqual(request.state,'sending')
         service.approve(request.pk,request.revision,self.user,access=self.access)
         body=decrypt(CustomerRequestMessage.objects.get(request=request,kind='supplier_order').encrypted_payload)['text']
         self.assertNotIn('19990',body)
@@ -332,6 +632,8 @@ class CustomerWorkflowTests(TestCase):
             'Резервная почта: backup@example.invalid','Пароль резервной почты: Backup_456!'):
             self.assertIn(field,payload['text'])
         for hidden in ('889','6099','GameBAT_Store'): self.assertNotIn(hidden,payload['text'])
+        self.assertEqual(payload['entities'][0]['type'], 'pre')
+        self.assertIn('\n\nРезервная почта: backup@example.invalid',payload['text'])
 
     def test_new_account_cannot_be_sold_with_only_backup_or_no_credentials(self):
         for index,data in enumerate(('', '\nРезервная почта.\nПочта: backup@example.invalid\nПароль: Backup_456!')):
@@ -374,11 +676,12 @@ class CustomerWorkflowTests(TestCase):
     def test_original_callback_shows_exact_request_without_start_or_state_change(self):
         request=self.request('Synthetic original text')
         revision=request.revision
+        outgoing=request.deliveries.filter(kind='supplier_order').count()
         self.callback(request,'original')
         row=CustomerRequestMessage.objects.filter(kind='notice',event_key__startswith='request:original:').get()
         self.assertTrue(decrypt(row.encrypted_payload)['text'].endswith('Synthetic original text'))
         request.refresh_from_db(); self.assertEqual(request.revision,revision)
-        self.assertFalse(CustomerRequestMessage.objects.filter(kind='supplier_order').exists())
+        self.assertEqual(request.deliveries.filter(kind='supplier_order').count(),outgoing)
 
     def test_original_callback_still_checks_staff_access(self):
         request=self.request()
@@ -439,6 +742,19 @@ class CustomerWorkflowTests(TestCase):
         self.event('✅ Ваш заказ #6099 готов!\n• PS Deluxe — 🇷🇺 СНГ, 12 мес.',sender=55,chat=-100123,kind='supergroup')
         request.refresh_from_db()
         return request
+
+    def test_queued_result_is_checked_again_before_customer_send(self):
+        request=self.ready_retail_request()
+        self.callback(request,'confirm')
+        row=CustomerRequestMessage.objects.get(request=request,kind='customer_result')
+        row.encrypted_payload=encrypt({'text':'✅ Заказ\nЛогин: example\nПродавец: PRIVATEVENDOR'})
+        row.save(update_fields=['encrypted_payload'])
+        self.client.call.reset_mock(); self.drain()
+        row.refresh_from_db(); request.refresh_from_db()
+        self.assertEqual(row.state,'revoked')
+        self.assertEqual(row.error_category,'public_result_blocked')
+        self.assertEqual(request.result_status,'delivery_review')
+        self.assertNotIn('PRIVATEVENDOR',str(self.client.call.call_args_list))
 
     def test_sale_clears_opened_controls_and_returns_staff_to_menu_after_delivery(self):
         request=self.ready_retail_request()
@@ -506,7 +822,7 @@ class CustomerWorkflowTests(TestCase):
         self.assertFalse(BalanceMovement.objects.filter(buyer__isnull=False).exists())
 
     def test_retail_menu_and_cancellation_do_not_publish_balance(self):
-        request=self.retail_request()
+        request=self.retail_request(price=None)
         delivery.ensure_menus(); self.callback(request,'cancel'); self.drain()
         self.assertTrue(CustomerRequestMessage.objects.filter(kind='customer_menu',chat_id=-777,state='sent').exists())
         self.assertTrue(CustomerRequestMessage.objects.filter(kind='customer_cancel',chat_id=-777,state='sent').exists())
@@ -574,7 +890,7 @@ class CustomerWorkflowTests(TestCase):
         self.assertEqual(payload['reply_parameters'],{'message_id':request.original_message_id,'allow_sending_without_reply':True})
 
     def test_review_has_cancel_and_cancel_is_idempotent_without_supplier_send(self):
-        request=self.request()
+        request=self.legacy_review_request()
         actions=[button['callback_data'].split(':')[3] for row in service.order_card(request)['reply_markup']['inline_keyboard'] for button in row]
         self.assertIn('cancel',actions)
         self.callback(request,'cancel'); self.callback(request,'cancel')
@@ -612,13 +928,15 @@ class CustomerWorkflowTests(TestCase):
         self.assertFalse(CustomerRequestMessage.objects.filter(kind='customer_cancel').exists())
 
     def test_cancelled_request_cannot_be_reopened_by_edit_or_old_accept_button(self):
-        request=self.request(); self.callback(request,'cancel'); self.callback(request,'send')
+        request=self.legacy_review_request(); self.callback(request,'cancel'); self.callback(request,'send')
         self.event('Changed description',edit_id=request.original_message_id)
         request.refresh_from_db()
         self.assertEqual(request.state,'cancelled')
         self.assertFalse(CustomerRequestMessage.objects.filter(kind='supplier_order').exists())
         self.event('/menu',sender=123,chat=123,kind='private')
-        self.assertEqual(decrypt(CustomerRequestMessage.objects.filter(kind='staff_menu').latest('pk').encrypted_payload)['reply_markup']['inline_keyboard'],[])
+        keyboard=decrypt(CustomerRequestMessage.objects.filter(kind='staff_menu').latest('pk').encrypted_payload)['reply_markup']['inline_keyboard']
+        self.assertNotIn(f'dr:{request.pk}:',str(keyboard))
+        self.assertEqual(keyboard,[])
 
     def test_backend_rejects_premature_confirmation_even_with_manual_price(self):
         request=self.sent_request(); order=self.supplier_order(request)
@@ -677,6 +995,12 @@ class CustomerWorkflowTests(TestCase):
     def request(self,text='PS Deluxe 12 мес'):
         self.event('/new_order'); self.event(text)
         return CustomerRequest.objects.latest('pk')
+
+    def legacy_review_request(self,text='PS Deluxe 12 мес'):
+        """Снимок старой заявки до внедрения автоотправки, без выдуманной доставки."""
+        with patch.object(service,'send_automatically',side_effect=lambda request_id,revision:
+                service.notify_staff(CustomerRequest.objects.get(pk=request_id))):
+            return self.request(text)
 
     def drain(self):
         for unused in range(100):
@@ -761,7 +1085,7 @@ class CustomerWorkflowTests(TestCase):
         self.assertFalse(matching.composition_matches(request,order))
 
     def test_revoked_staff_cannot_send_queued_order(self):
-        request=self.request(); service.approve(request.pk,request.revision,self.user,access=self.access)
+        request=self.legacy_review_request(); service.approve(request.pk,request.revision,self.user,access=self.access)
         self.access.allowed=False; self.access.save()
         self.drain()
         self.assertFalse(any(call.args[1]['chat_id']==-100123 for call in self.client.call.call_args_list))
@@ -798,8 +1122,8 @@ class CustomerWorkflowTests(TestCase):
         self.assertEqual(messages.count(),1)
         self.assertNotIn('PS Deluxe',decrypt(messages.get().encrypted_payload)['text'])
 
-    def test_edit_before_actual_send_requires_approval_again(self):
-        request=self.request(); service.approve(request.pk,request.revision,self.user,access=self.access)
+    def test_legacy_manual_send_requires_approval_after_edit(self):
+        request=self.legacy_review_request(); service.approve(request.pk,request.revision,self.user,access=self.access)
         self.event('PS Extra 12 мес',edit_id=request.original_message_id)
         self.drain(); request.refresh_from_db()
         self.assertEqual(request.state,'review')

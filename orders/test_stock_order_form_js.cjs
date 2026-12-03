@@ -7,11 +7,11 @@ const source = fs.readFileSync(path.join(__dirname, "../static/js/stock-order-fo
 const node = (extra = {}) => ({textContent: "", hidden: false, ...extra});
 function row(name, value, cost) {
   const input = node({value, dataset: {unitKopecks: cost},
-    matches: selector => selector === "[data-stock-order-quantity]",
+    matches: selector => selector.split(", ").includes("[data-stock-order-quantity]"),
     checkValidity() { return /^\d+$/.test(this.value) && BigInt(this.value) <= 2147483647n; }});
   const total = node();
   return node({dataset: {search: name}, input, total,
-    querySelector: selector => selector === "[data-stock-order-quantity]" ? input : total});
+    querySelector: selector => selector === "[data-stock-supplier]" ? null : selector === "[data-stock-order-quantity]" ? input : total});
 }
 const first = row("Tech · Консоль 000-TECH", "2", "316000");
 const second = row("CD · Игра 000-CD", "3", "205025");
@@ -23,7 +23,7 @@ const elements = {"[data-stock-order-total]": total, "[data-stock-order-units]":
   "[data-stock-order-no-results]": empty, "[data-stock-order-search]": search};
 const form = {querySelector: selector => elements[selector],
   querySelectorAll: selector => selector === "[data-stock-order-row]" ? [first, second] : groups,
-  addEventListener: (name, callback) => { inputHandler = callback; }};
+  addEventListener: (name, callback) => { if (name === 'input') inputHandler = callback; }};
 vm.runInNewContext(source, {document: {querySelector: () => form}});
 const normalized = value => value.replace(/\s/g, " ");
 assert.equal(normalized(total.textContent), "12 470,75");

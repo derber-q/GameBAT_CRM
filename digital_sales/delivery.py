@@ -1,4 +1,4 @@
-"""Отправка outbox через существующий бот сотрудников вне учётной транзакции."""
+"""Общая очередь CRM-бота: только уведомления прайсов; старые цифровые записи отклоняются."""
 from datetime import timedelta
 from django.db import transaction
 from django.db.models import Q
@@ -7,8 +7,6 @@ from telegram_bots.client import TelegramError
 from telegram_bots.models import StaffBot
 from .models import Notification
 from .notifications import notification_allowed
-from .telegram import card
-from .reconciliation import card as balance_card
 
 
 def deliver_one(client, *, bot_id, owner):
@@ -26,23 +24,12 @@ def deliver_one(client, *, bot_id, owner):
             return True
         row.state, row.attempts = 'sending', row.attempts + 1
         row.save(update_fields=['state', 'attempts'])
-        target = ({'order_id': row.order_id} if row.order_id else
-                  {'observation_id': row.observation_id} if row.observation_id else None)
-        previous = Notification.objects.filter(**target, access=row.access, state='done',
-                    telegram_message_id__isnull=False).order_by('-pk').first() if target else None
-        if row.observation_id and row.event_key.startswith((f'balance:{row.observation_id}:resend:', f'balance:{row.observation_id}:reminder:')):
-            previous = None  # Явный повтор владельца должен появиться новым сообщением в конце чата.
-        payload = (card(row.order) if row.order_id else balance_card(row.observation)
-                   if row.observation_id else {'text': row.text})
         chat_id = row.access.telegram_user_id
     try:
         if not notification_allowed(row):
             result, state, error = None, 'revoked', ''
         else:
-            if previous:
-                result = client.call('editMessageText', {'chat_id': chat_id, 'message_id': previous.telegram_message_id, **payload})
-            else:
-                result = client.message(chat_id, payload['text'], payload.get('reply_markup'))
+            result = client.message(chat_id, row.text, None)
             if not isinstance(result, dict) or type(result.get('message_id')) is not int:
                 raise TelegramError('invalid_response', uncertain=True)
             state, error = 'done', ''

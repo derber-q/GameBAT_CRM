@@ -39,6 +39,7 @@ class OperationQuantityRestoreTests(ArrivalFinalizationFixture, TestCase):
         self.no_stock_change()
 
     def test_supply_cancel_restores_reduction_with_sale_still_active(self):
+        from .stock_order_form import previous_trip_stock_quantities
         self.arrival = self.arrive()
         sale = self.sale()
         self.arrival.refresh_from_db()
@@ -51,8 +52,10 @@ class OperationQuantityRestoreTests(ArrivalFinalizationFixture, TestCase):
         self.assertEqual(self.arrival.rows.get(pk=row.pk).actual_quantity, 2)
         supply = create_arrival_supply(**args, changes_confirmation=confirmation.exception.token)
         self.assertEqual(self.arrival.rows.get(pk=row.pk).actual_quantity, 1)
+        self.assertEqual(previous_trip_stock_quantities()[1][('cd',self.cd.pk)],1)
         cancel_supply(actor=self.user, supply_id=supply.pk, comment='Повторная сверка')
         self.assertEqual(self.arrival.rows.get(pk=row.pk).actual_quantity, 2)
+        self.assertEqual(previous_trip_stock_quantities()[1][('cd',self.cd.pk)],2)
         sale.refresh_from_db()
         self.assertEqual(sum(i.quantity for i in sale.cd_items.all()), 10)
         self.assert_delivery_balanced()

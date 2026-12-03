@@ -1,6 +1,7 @@
 """Настройки тарифов FBS и заполнение только отсутствующих характеристик."""
 from django.contrib import messages
 from django.db import transaction
+from django.db.models import F
 from django.shortcuts import get_object_or_404, redirect, render
 
 from .fbs_pricing import pricing_configuration
@@ -33,6 +34,7 @@ def settings_view(request, pk):
                 form.add_error(None, "ID категории повторяется в таблице тарифов.")
             else:
                 with transaction.atomic():
+                    Integration.objects.filter(pk=pk).update(last_sync_at=F("last_sync_at"))
                     locked = Integration.objects.select_for_update().get(pk=pk)
                     locked.configuration = {**locked.configuration, "fbs_pricing": configuration}
                     locked.save(update_fields=["configuration"])

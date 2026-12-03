@@ -150,6 +150,46 @@
     }
   }
   const busy=new Map();
+  async function fullOrder(order){
+    const count=order.expected_count;
+    const titles=order.titles;
+    if(Array.isArray(titles)&&titles.length>=1&&titles.length<=3&&
+        (count===titles.length||count==null&&titles.length<3)){
+      return {...order,items:titles.map(title=>({title,quantity:1,listing_id:''})),expected_count:titles.length};
+    }
+    if(!(Number.isSafeInteger(count)&&count>1)&&!(order.titles?.length>1))return order;
+    const tab=await chrome.tabs.create({url:'about:blank',active:false});
+    let reason='Не удалось прочитать полный состав заказа Avito.';
+    try{
+      await pause(200);
+      await chrome.tabs.update(tab.id,{url:'https://www.avito.ru/orders/'+order.order_id});
+      let previous='';
+      for(let n=0;n<40;n++){
+        await pause(600);
+        const current=await chrome.tabs.get(tab.id),address=tabURL(current);
+        if(!address||address==='about:blank')continue;
+        if(!ResourceAvito.isAvito(address)||new URL(address).pathname.replace(/\/$/,'')!=='/orders/'+order.order_id)
+          throw new Error('Avito перенаправил страницу. Откройте заказ и проверьте вход в аккаунт.');
+        let result;
+        try{result=await chrome.tabs.sendMessage(tab.id,{type:'resource-orders:products',order_id:order.order_id,expected_count:count});}
+        catch{
+          reason='Расширение не подключилось к странице состава заказа Avito.';
+          // Собственная вкладка могла загрузиться до регистрации content script.
+          // Повторно загружаем только её и только один раз, без повторной продажи.
+          if(n===10)await chrome.tabs.reload(tab.id);
+          continue;
+        }
+        if(!result?.ok){reason=result?.message||reason;continue;}
+        const signature=JSON.stringify(result.items);
+        if(result.order_id===order.order_id&&signature===previous){
+          return {...order,items:result.items,titles:result.items.map(item=>item.title),expected_count:result.expected_count};
+        }
+        previous=signature;
+      }
+      const version=chrome.runtime.getManifest?.().version||'dev';
+      throw new Error(reason+' Продажа с неполным составом не открыта. ReSOURCE '+version+'.');
+    }finally{await chrome.tabs.remove(tab.id).catch(()=>{});}
+  }
   chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     if(message?.type!=='resource-orders:action')return false;
     (async()=>{
@@ -167,7 +207,7 @@
         if(busy.has(key))return busy.get(key);
         const task=(async()=>{
           if(message.action==='draft'){
-            const result=await bridge({action:'draft',order});
+            const result=await bridge({action:'draft',order:await fullOrder(order)});
             if(!/^\/crm\/sales\//.test(result.url))throw new Error('Некорректная ссылка CRM.');
             await chrome.tabs.create({url:result.origin+result.url,active:true});return {ok:true};
           }

@@ -297,4 +297,4 @@ class BalanceChatPublication(models.Model):
 
 # Django обнаруживает дополнительные модели через стандартный models-модуль.
 from .api_models import PurchaseSyncConfig, ExternalOrder, ExternalPurchase, ApiObservation, ApiConflict, MessageOrderLink  # noqa: E402,F401
-from .request_models import CustomerRequestConfig, CustomerRequest, CustomerRequestRevision, CustomerRequestPrompt, CustomerRequestStaff, CustomerRequestMessage  # noqa: E402,F401
+from .request_models import CustomerRequestConfig, CustomerRequest, CustomerRequestRevision, CustomerRequestPrompt, CustomerRequestStaff, CustomerRequestMessage, ManualRequestDraft  # noqa: E402,F401

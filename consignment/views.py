@@ -2,11 +2,13 @@
 
 Операции адресуют конкретную партию stock_id; разные условия партий не объединяются."""
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError
 from django.http import Http404, HttpResponse, JsonResponse
+from django.http import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.views.decorators.http import require_POST, require_GET
@@ -23,7 +25,8 @@ from .forms import TransferForm
 from .excel import generate_consignment_xlsx
 from warehouse.models import Warehouse
 from sales.models import Sale
-from .row_actions import action_token, perform_row_action, stock_queryset
+from .row_actions import action_token, perform_row_action, stock_queryset, update_group_reward
+from .grouping import grouped_stocks, matching_stocks
 from .models import CDConsignmentStock, ConsignmentMovement, TechConsignmentStock
 from .services import (
     transfer_many_to_consignment,
@@ -35,8 +38,10 @@ def _can_record_sale(user):
     return user.is_superuser or user.has_perm("sales.create_sale")
 
 
-def _stock_row(stock, product_kind, user):
+def _stock_row(stock, product_kind, user, *, stocks=None):
     product = stock.cd if product_kind == "cd" else stock.tech
+    stocks = stocks if stocks is not None else [stock]
+    quantity = sum(row.quantity for row in stocks)
     return {
         "product_kind": product_kind,
         "stock_id": stock.pk,
@@ -44,22 +49,23 @@ def _stock_row(stock, product_kind, user):
         "sku": product.sku,
         "warehouse": stock.warehouse,
         "cost": stock.unit_cost,
-        "quantity": stock.quantity,
+        "quantity": quantity,
         "receivable": stock.receivable_per_unit,
-        "potential": stock.potential_receivable,
-        "token": action_token(stock, product_kind, user),
+        "potential": quantity * stock.receivable_per_unit,
+        "token": action_token(stock, product_kind, user, stocks=stocks),
         "platform_name": stock.platform.name,
     }
 
 
 def _group_stocks(stocks, *, product_kind, user):
-    """Тот же плоский порядок, что в оптовом XLSX; stock_id и условия партий неизменны."""
+    """Объединённые строки в порядке оптового прайса; сами партии остаются в БД."""
     def ordering(stock):
         product = stock.cd if product_kind == 'cd' else stock.tech
         return wholesale_product_order_key(product, kind=product_kind), stock.receivable_per_unit, stock.pk
 
     groups, previous = [], None
-    for stock in sorted(stocks, key=ordering):
+    for lots in sorted(grouped_stocks(stocks, product_kind), key=lambda rows: ordering(rows[0])):
+        stock = lots[0]
         product = stock.cd if product_kind == "cd" else stock.tech
         if product_kind == 'cd':
             group, identity = product.platform, product.platform_id
@@ -70,7 +76,7 @@ def _group_stocks(stocks, *, product_kind, user):
         if not groups or identity != previous:
             groups.append((group, []))
             previous = identity
-        groups[-1][1].append(_stock_row(stock, product_kind, user))
+        groups[-1][1].append(_stock_row(stock, product_kind, user, stocks=lots))
     return groups
 
 
@@ -222,12 +228,13 @@ def reward_update(request, product_kind, pk):
     stock = get_object_or_404(stock_queryset(product_kind), pk=pk)
     ajax = 'application/json' in request.headers.get('Accept', '')
     try:
-        update_consignment_reward(
-            actor=request.user,
-            product_type=product_kind,
-            stock_id=pk,
-            value=request.POST.get("receivable_per_unit"),
-        )
+        if request.POST.get('token'):
+            update_group_reward(actor=request.user, kind=product_kind, stock_id=pk,
+                                token=request.POST['token'], value=request.POST.get('receivable_per_unit'))
+        else:
+            # Совместимость с прежними одиночными формами и интеграциями.
+            update_consignment_reward(actor=request.user, product_type=product_kind,
+                                      stock_id=pk, value=request.POST.get('receivable_per_unit'))
     except ValidationError as exc:
         if ajax:
             return JsonResponse({'success':False, 'message':' '.join(exc.messages)}, status=400)
@@ -236,6 +243,10 @@ def reward_update(request, product_kind, pk):
         if ajax:
             return JsonResponse({'success': False, 'message': 'База занята. Повторите сохранение вознаграждения.'}, status=503)
         messages.error(request, 'База занята. Повторите сохранение вознаграждения.')
+    except IntegrityError:
+        if ajax:
+            return _row_response(request, product_kind, pk, False, 'Операция уже выполнена. Показан актуальный остаток.', 409)
+        messages.error(request, 'Операция уже выполнена. Обновите список.')
     else:
         if ajax:
             return _row_response(request, product_kind, pk, True, 'Вознаграждение сохранено.')
@@ -290,18 +301,28 @@ def consignment_sale(request, product_kind, pk):
 def _row_response(request, kind, pk, success, message, status=200):
     stock = stock_queryset(kind).filter(pk=pk).first()
     product = (stock.cd if kind == 'cd' else stock.tech) if stock else None
-    visible = bool(stock and stock.quantity > 0 and not product.is_archived)
+    stocks = list(matching_stocks(stock, kind)) if stock and not product.is_archived else []
+    visible = bool(stocks)
     context = {
         'reward_return_to': request.POST.get('return_to', '').split('#', 1)[0],
-        'row': _stock_row(stock, kind, request.user) if visible else None,
+        'row': _stock_row(stocks[0], kind, request.user, stocks=stocks) if visible else None,
         'can_record_sale': _can_record_sale(request.user),
         'can_return': request.user.is_superuser or request.user.has_perm('consignment.return_stock'),
         'can_change_reward': request.user.is_superuser or request.user.has_perm('consignment.change_consignment_reward'),
     }
-    return JsonResponse({
-        'success': success, 'message': message, 'quantity': stock.quantity if stock else 0,
+    response = {
+        'success': success, 'message': message, 'quantity': sum(row.quantity for row in stocks),
         'row_html': render_to_string('consignment/_stock_row.html', context, request=request) if visible else '',
-    }, status=status)
+    }
+    if stock:
+        # Смена цены может объединить две ранее разные группы. Обновляем панель
+        # целиком через AJAX, сохраняя фильтры, положение прокрутки и сворачивание.
+        filters, filter_context = product_filter_context(QueryDict(urlsplit(request.POST.get('return_to', '')).query))
+        presentation = _platform_presentations(request.user, SalesPlatform.objects.filter(pk=stock.platform_id), filters)[0]
+        response['platform_html'] = render_to_string('consignment/_platform_panel.html', {
+            **context, **filter_context, 'presentation': presentation,
+        }, request=request)
+    return JsonResponse(response, status=status)
 
 
 @require_POST

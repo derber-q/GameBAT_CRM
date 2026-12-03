@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import shutil
 import sqlite3
@@ -107,6 +108,14 @@ def verify_database(database, media, secrets, file_columns, encrypted_columns, c
             for (name,) in con.execute(f'SELECT {_quote(column)} FROM {_quote(table)}'):
                 check()
                 if name:
+                    if (table, column) in {('yandex_market_media', 'image'), ('yandex_market_yandexdraftimage', 'image'),
+                                          ('yandex_market_yandexcardimport', 'archive')} and name.startswith('ymdisk/'):
+                        pattern = (r'ymdisk/[1-9][0-9]*/[0-9]{1,32}/GB-(?:CD|TECH)-[1-9][0-9]*/'
+                                   + (r'_ai_imports/[0-9a-f]{32}-[0-9a-f]{64}\.zip' if column == 'archive' else r'[0-9a-f]{64}\.png'))
+                        if not re.fullmatch(pattern, name):
+                            raise ValueError('Некорректная ссылка на внешний файл Яндекс Диска.')
+                        # Снимок сохраняет ссылку и зашифрованный доступ; фото остаются на Диске.
+                        continue
                     relative = safe_name(name)
                     path = media / relative
                     if not path.is_file() or not path.resolve().is_relative_to(media.resolve()):

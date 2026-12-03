@@ -66,6 +66,42 @@ def move_balance(*, actor, amount, kind, reason, buyer_id=None, supplier_id=None
     return movement
 
 
+@retry_database_lock
+@transaction.atomic
+def reverse_balance_movement(*, actor, movement_id, reason):
+    """Отмена ошибочного внесения сохраняет оригинал и единственное обратное движение."""
+    actor = require(actor, 'digital_sales.adjust_digital_balances')
+    reason = str(reason or '').strip()
+    if not 1 <= len(reason) <= 500:
+        raise ValidationError('Укажите причину сторно (до 500 символов).')
+    source = BalanceMovement.objects.get(pk=record_id(movement_id))
+    owner = (Buyer if source.buyer_id else Supplier).objects.select_for_update().get(
+        pk=source.buyer_id or source.supplier_id)
+    source = BalanceMovement.objects.select_for_update().get(pk=source.pk)
+    if source.kind not in ('opening', 'topup', 'adjustment') or source.sale_id:
+        raise ValidationError('Списание продажи отменяется только через штатную отмену продажи.')
+    previous = BalanceMovement.objects.filter(reversal_of=source).first()
+    if previous:
+        return previous
+    reversal = BalanceMovement.objects.create(buyer_id=source.buyer_id, supplier_id=source.supplier_id,
+        delta=-source.delta, kind='reversal', reversal_of=source, reason=reason, actor=actor)
+    AuditEvent.objects.create(actor=actor, kind='balance_reversed',
+        detail=f'movement={source.pk}; reversal={reversal.pk}')
+    if source.supplier_id:
+        from .models import BalanceObservation
+        observation = BalanceObservation.objects.select_for_update().filter(topup_movement=source).first()
+        if observation:
+            AuditEvent.objects.create(actor=actor, message=observation.message, kind='topup_reversed',
+                detail=f'observation={observation.pk}; previous_resolution={observation.resolution}'[:500])
+            observation.resolution = f'Поступление +{source.delta:.2f} ₽ отменено сторно №{reversal.pk}.'
+            observation.save(update_fields=['resolution'])
+    if source.buyer_id:
+        owner.save(update_fields=['updated_at'])
+        from .chat_balances import enqueue_balance
+        enqueue_balance(owner, event=f'balance:{reversal.pk}')
+    return reversal
+
+
 def normalized_items(items):
     if not isinstance(items, list) or not 1 <= len(items) <= 100:
         raise ValidationError('Добавьте от одной до ста цифровых позиций.')
@@ -112,7 +148,7 @@ def _version(order, revision):
 @retry_database_lock
 @transaction.atomic
 def ignore_incoming_order(*, actor, order_id, revision):
-    """Исключение входящего заказа не означает возврат денег поставщиком."""
+    """Отмена входящего заказа освобождает его расход в сверке, сохраняя закупку."""
     actor = require(actor, 'digital_sales.cancel_digital_sales')
     source = DigitalOrder.objects.get(pk=order_id)
     Supplier.objects.select_for_update().get(pk=source.supplier_id)
@@ -136,7 +172,7 @@ def ignore_incoming_order(*, actor, order_id, revision):
         notice.state = 'revoked'
         notice.save(update_fields=['state'])
     AuditEvent.objects.create(order=order, actor=actor, kind='incoming_order_ignored',
-        detail='Исключён из обработки; подтверждённый расход поставщика сохранён')
+        detail='Исключён из обработки; история закупки сохранена, расход освобождён в сверке')
     from .notifications import enqueue_order
     enqueue_order(order, event=f'ignored:{order.revision}')
     return order
@@ -430,5 +466,5 @@ def cancel_digital_sale(*, actor, sale_id, comment):
         enqueue_alert(f'cancel_balance:{sale.pk}',
             f'Отменена цифровая продажа {sale.visible_id}. Внутреннее списание сторнировано.\n'
             f'Внутренний баланс:\n{balance_amount(order.supplier.balance)}\nОжидаемый по закупкам:\n{balance_amount(expected)}\n'
-            'Отмена в CRM не подтверждает возврат денег поставщиком. Требуется сверка.')
+            'Возврат отменённой закупки учтён. Проверьте остальные закупки и время последнего баланса поставщика.')
     return SaleCancellationResult(sale=sale, cancelled=True)

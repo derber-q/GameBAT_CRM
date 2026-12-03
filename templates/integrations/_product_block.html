@@ -1,5 +1,7 @@
-<section class="panel avito-product-panel" id="avito">
-  <div class="section-heading section-heading-plain"><div><h2>Avito</h2><p class="muted">Цена берётся из поля «Цена Avito», количество — сумма остатков на складах.</p></div><span class="badge {% if avito_profile.sync_status == 'ok' %}badge-success{% elif avito_profile.sync_status == 'error' %}badge-danger{% endif %}">{{ avito_profile.get_sync_status_display }}</span></div>
+<section class="panel avito-product-panel collapsible-section" id="avito">
+  <button class="section-heading section-toggle" type="button" data-collapse-toggle aria-controls="avito-product-content" aria-expanded="{% if avito_opened or avito_profile_form.errors %}true{% else %}false{% endif %}"><span class="section-title">Avito</span><span class="section-heading-meta"><span class="badge">{% if avito_connection %}Связано{% else %}Не связано{% endif %} · {% if avito_profile.sell_on_avito %}продажа разрешена{% else %}продажа выключена{% endif %} · {{ avito_profile.get_sync_status_display }}</span><span class="collapse-indicator" aria-hidden="true">▼</span></span></button>
+  <div id="avito-product-content" class="collapsible-content" {% if not avito_opened and not avito_profile_form.errors %}hidden{% endif %}>
+
   <dl class="details integration-details">
     <dt>Статус связи</dt><dd>{% if avito_connection %}Связано{% else %}Не связано{% endif %}</dd>
     <dt>Avito ID</dt><dd>{% if avito_connection %}<span class="mono">{{ avito_connection.remote_listing.avito_item_id }}</span>{% else %}—{% endif %}</dd>
@@ -9,14 +11,14 @@
   </dl>
   {% if avito_profile.last_error %}<div class="alert alert-error">{{ avito_profile.last_error }}</div>{% endif %}
   {% if can_manage_avito %}
-  <form method="post" action="{% url 'integrations:product_save' product_kind product.pk %}" class="stacked-form">{% csrf_token %}
-    <div class="field checkbox-field">{{ avito_profile_form.sell_on_avito }}<label for="{{ avito_profile_form.sell_on_avito.id_for_label }}">{{ avito_profile_form.sell_on_avito.label }}</label></div>
+  <form method="post" action="{% url 'integrations:product_save' product_kind product.pk %}" class="stacked-form">{% csrf_token %}{{ avito_profile_form.non_field_errors }}
+    <div class="field checkbox-field">{{ avito_profile_form.sell_on_avito }}{{ avito_profile_form.sell_on_avito.errors }}<label for="{{ avito_profile_form.sell_on_avito.id_for_label }}">{{ avito_profile_form.sell_on_avito.label }}</label></div>
     <div class="product-form-grid">
-      <div class="field">{{ avito_profile_form.listing_title.label_tag }}{{ avito_profile_form.listing_title }}</div>
-      <div class="field">{{ avito_profile_form.category_slug.label_tag }}{{ avito_profile_form.category_slug }}<small>Точный slug категории из Avito Autoload.</small></div>
+      <div class="field">{{ avito_profile_form.listing_title.label_tag }}{{ avito_profile_form.listing_title }}{{ avito_profile_form.listing_title.errors }}</div>
+      <div class="field">{{ avito_profile_form.category_slug.label_tag }}{{ avito_profile_form.category_slug }}{{ avito_profile_form.category_slug.errors }}<small>Точный slug категории из Avito Autoload.</small></div>
     </div>
-    <div class="field">{{ avito_profile_form.listing_description.label_tag }}{{ avito_profile_form.listing_description }}</div>
-    <div class="field">{{ avito_profile_form.attributes.label_tag }}{{ avito_profile_form.attributes }}<small>Сохраняются только интеграционные поля. Публикация проверяется по официальной схеме, когда Autoload доступен аккаунту.</small></div>
+    <div class="field">{{ avito_profile_form.listing_description.label_tag }}{{ avito_profile_form.listing_description }}{{ avito_profile_form.listing_description.errors }}</div>
+    <div class="field">{{ avito_profile_form.attributes.label_tag }}{{ avito_profile_form.attributes }}{{ avito_profile_form.attributes.errors }}<small>Сохраняются только интеграционные поля. Публикация проверяется по официальной схеме, когда Autoload доступен аккаунту.</small></div>
     <button class="button" type="submit">Сохранить настройки Avito</button>
   </form>
   <div class="avito-photo-section"><h3>Фотографии Avito</h3>
@@ -24,4 +26,5 @@
     <form method="post" enctype="multipart/form-data" action="{% url 'integrations:photo_add' product_kind product.pk %}" class="inline-form">{% csrf_token %}{{ avito_photo_form.image }}<button class="button button-secondary" type="submit">Добавить фотографию</button></form>
   </div>
   {% endif %}
+  </div>
 </section>

@@ -19,28 +19,37 @@ def money(value, *, positive=False):
 
 
 def topup_receipt(text, balance):
-    """Явное уведомление поставщика, а не просьба пополнить или реквизиты оплаты."""
+    """Явная квитанция изменения баланса; исторические поля topup_* сохраняются."""
     import unicodedata
     lines = [unicodedata.normalize('NFKC', line).casefold().replace('ё', 'е').strip() for line in text.splitlines()]
     # Убираются только декоративные символы в начале, сам текст не угадывается.
     lines = [re.sub(r'^[^\w]+', '', line).strip() for line in lines]
-    heading = r'(?:пополнение\s+(?:баланса|счета)|(?:ваш\s+)?(?:баланс|счет)\s+(?:успешно\s+)?пополнен|зачисление\s+средств)'
-    if not any(re.match(heading + r'(?:\s|[:!✅]|$)', line, re.I) for line in lines):
+    credit_heading = r'(?:пополнение\s+(?:баланса|счета)|(?:ваш\s+)?(?:баланс|счет)\s+(?:успешно\s+)?пополнен|зачисление\s+средств)'
+    debit_heading = r'(?:списание\s+(?:средств|с\s+(?:баланса|счета)|со\s+счета)|средства\s+списаны)'
+    credit = any(re.match(credit_heading + r'(?:\s|[:!✅]|$)', line, re.I) for line in lines)
+    debit = any(re.match(debit_heading + r'(?:\s|[:!✅]|$)', line, re.I) for line in lines)
+    if not credit and not debit:
         return None
     amounts, issues = set(), []
+    if credit and debit:
+        issues.append('В одной квитанции противоречат направления операции')
     for line in lines:
-        match = re.fullmatch(r'(?:сумма(?:\s+(?:пополнения|зачисления))?\s*:\s*|'
+        match = re.fullmatch(r'(?:сумма(?:\s+(?:пополнения|зачисления|списания))?\s*:\s*|'
             r'зачислено(?:\s+на\s+(?:счет|баланс))?\s*:?\s*|'
+            r'списано(?:\s+с\s+(?:счета|баланса))?\s*:?\s*|'
             r'пополнение\s+(?:баланса|счета)\s*:\s*|'
             r'(?:ваш\s+)?(?:баланс|счет)\s+(?:успешно\s+)?пополнен\s+на\s*)'
-            r'\+?\s*' + MONEY + r'[.!]?\s*', line, re.I)
+            r'([+−-]?)\s*' + MONEY + r'[.!]?\s*', line, re.I)
         if match:
             try:
-                amounts.add(str(money(match[1], positive=True)))
+                value = money(match[2])
+                if not value or debit and match[1] == '+':
+                    raise ValidationError('Некорректная сумма')
+                amounts.add(str(-value if debit or match[1] in ('-', '−') else value))
             except ValidationError:
                 issues.append('Некорректная сумма пополнения')
     if len(amounts) != 1:
-        issues.append('Нет одной однозначной положительной суммы пополнения')
+        issues.append('Нет одной однозначной ненулевой суммы операции')
     if re.search(r'отмен[а-я]*|отклон[а-я]*|ошибк[а-я]*|не\s+(?:выполнен[а-я]*|зачислен[а-я]*|подтвержден[а-я]*)|'
                  r'ожида[а-я]*|в\s+обработке|заявка|запрос\s+на\s+пополнение', text, re.I):
         issues.append('Пополнение не подтверждено поставщиком')
@@ -56,8 +65,9 @@ def topup_receipt(text, balance):
     balance = next(iter(balances)) if len(balances) == 1 else None
     if balance is None:
         issues.append('В сообщении нет нового баланса для сверки')
-    return {'balance': balance, 'topup_receipt': True, 'topup_amount': next(iter(amounts)) if len(amounts) == 1 else None,
-            'topup_issues': issues}
+    amount = next(iter(amounts)) if len(amounts) == 1 else None
+    return {'balance': balance, 'topup_receipt': True, 'topup_amount': amount,
+            'receipt_direction': 'debit' if amount and Decimal(amount) < 0 else 'credit', 'topup_issues': issues}
 
 
 def looks_like_order(text):
@@ -66,6 +76,35 @@ def looks_like_order(text):
         return False
     text = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('>'))
     return bool(re.search(r'чек[\s\-–—‑]*лист\s+заказа|(?:ваш\s+)?заказ\s*#\s*\d', text, re.I))
+
+
+def fulfilled_order(text):
+    """Номер и положительный статус должны быть в одном служебном заголовке.
+
+    У поставщика есть два формата: «Ваш заказ #N» и «@покупатель | #N готов».
+    Отдельный ✅, цитата или вопрос о готовности не подтверждают выполнение.
+    """
+    prefix = r'^(?P<decoration>[^\w\n]*)(?:@[\w]{1,64}\s*\|\s*)?'
+    reference = r'#(?P<number>\d{1,20})(?:\+(?P<extra>\d{1,3}))?\s*(?P<status>[^\n]*)$'
+    classic = prefix + r'(?:ваш\s+)?заказ\s*' + reference
+    compact = r'^(?P<decoration>[^\w\n]*)@[\w]{1,64}\s*\|\s*' + reference
+    decoration = r'[\s✅✔☑\ufe0f!.]*'
+    positive = r'(?:готов(?:ы|о)?|выполнен(?:ы|о)?)' + decoration + r'(?:\|\s*Показать' + decoration + r')?'
+    for line in text.splitlines():
+        match = re.fullmatch(classic, line, re.I)
+        legacy = match is not None
+        match = match or re.fullmatch(compact, line, re.I)
+        if not match or any(char in match['decoration'] for char in '❌🚫⏳🕐⌛'):
+            continue
+        status = match['status'].strip()
+        explicit = re.fullmatch(positive, status, re.I)
+        # Прежний заголовок выдачи содержал сумму вместо слова «готов».
+        legacy_suffix = re.fullmatch(decoration, status) or re.fullmatch(r'\|\s*' + MONEY + decoration, status, re.I)
+        marked = (legacy and legacy_suffix
+                  and any(char in line for char in '✅✔☑'))
+        if explicit or marked:
+            return {'numbers': [match['number']], 'group_count': int(match['extra'] or 0) + 1}
+    return None
 
 
 def parse(text):
@@ -120,9 +159,9 @@ def parse(text):
         # Это начало жизненного цикла, а не расход или выдача. Номер нужен
         # для последующего чек-листа, в том числе редактирования этого сообщения.
         return dict(result, kind='pending', numbers=[pending[1]], group_count=int(pending[2] or 0)+1)
-    ready = re.search(r'ваш\s+заказ\s*#(\d{1,20})(?:\+(\d{1,3}))?', text, re.I)
-    if ready and ('готов' in text.lower() or '✅' in text):
-        return dict(result, kind='goods', numbers=[ready[1]], group_count=int(ready[2] or 0) + 1)
+    ready = fulfilled_order(text)
+    if ready:
+        return dict(result, kind='goods', **ready)
     receipt = topup_receipt(text, result['balance'])
     if receipt:
         return {**result, 'kind': 'balance', 'numbers': [], **receipt}

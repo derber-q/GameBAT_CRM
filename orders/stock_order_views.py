@@ -13,6 +13,7 @@ from .models import CustomerProcurementOrder, SupplierOrderBatch
 from .trips import can_manage_trips, _require_editable_trip
 from .stock_order_form import StockOrderCreateForm, StockOrderPriceListForm, stock_order_groups, stock_order_items
 from .stock_order_form import previous_trip_stock_quantities
+from .stock_order_form import stock_order_post_data
 from .views import DRAFT_SESSION_KEY
 
 
@@ -49,8 +50,23 @@ def stock_order_create(request, trip_pk=None):
             initial = {"recipient": draft["recipient"], "comment": draft["comment"], **{
                 f"quantity_{row['price_list_item_id']}": row["prepayment_quantity"] for row in draft["lines"]
             }}
-        form = StockOrderCreateForm(request.POST if request.method == "POST" else None,
-            items=items, initial=initial, target_trip=target_trip)
+            for row in draft['lines']:
+                pk = row['price_list_item_id']
+                initial.update({f'stock_manual_{pk}': 'stock_manual_price_aed' in row,
+                    f'stock_price_{pk}': row.get('stock_manual_price_aed', '')})
+                if row.get('stock_supplier_id') is not None:
+                    initial[f'stock_supplier_{pk}'] = row['stock_supplier_id']
+        packed_error, form_data = None, None
+        if request.method == 'POST':
+            try:
+                form_data = stock_order_post_data(request.POST)
+            except ValidationError as exc:
+                form_data, packed_error = request.POST, exc
+        form = StockOrderCreateForm(form_data,
+            items=items, price_list=price_list, initial=initial, target_trip=target_trip,
+            show_supplier_details=request.user.has_perm('partners.view_supplier_details'))
+        if packed_error:
+            form.add_error(None, packed_error)
         if request.method == "POST" and form.is_valid():
             request.session[DRAFT_SESSION_KEY] = {
                 "price_list_id": price_list.pk, "recipient": form.cleaned_data["recipient"],

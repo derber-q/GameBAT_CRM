@@ -10,7 +10,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import F, Q, Prefetch
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -137,10 +137,13 @@ def settings_view(request, pk=None):
             store_api_key(new_key)
         with transaction.atomic():
             instance = form.save(commit=False)
+            if instance.pk:
+                Integration.objects.filter(pk=instance.pk).update(last_sync_at=F("last_sync_at"))
+                instance.refresh_from_db(fields=["configuration"])
             if new_key or any(field in form.changed_data for field in ("business_id", "campaign_id", "partner_warehouse_id", "stock_api", "price_scope")):
                 instance.checked_at = None
                 instance.enabled = False
-            instance.save()
+            instance.save(update_fields=[*form.Meta.fields, "checked_at"] if instance.pk else None)
             audit(instance, request.user, "settings", instance.pk, fields=form.changed_data)
         messages.success(request, "Настройки сохранены.")
         return redirect("yandex_market:settings", pk=instance.pk)
@@ -153,8 +156,11 @@ def categories(request, pk):
     integration = connection.integration
     if request.method == "POST":
         tree = YandexMarketClient(integration, actor=request.user).call("getCategoriesTree", body={}).get("result", {})
-        integration.configuration["category_tree"] = tree
-        integration.save(update_fields=["configuration"])
+        with transaction.atomic():
+            Integration.objects.filter(pk=integration.pk).update(last_sync_at=F("last_sync_at"))
+            integration.refresh_from_db(fields=["configuration"])
+            integration.configuration["category_tree"] = tree
+            integration.save(update_fields=["configuration"])
         return redirect("yandex_market:categories", pk=pk)
     tree = integration.configuration.get("category_tree", {})
     query = request.GET.get("q", "").strip().casefold()
@@ -238,7 +244,6 @@ def bind(request, pk):
 
 @access("bind_offer", post=True)
 def new_offer(request):
-    confirmed(request)
     if not request.user.has_perm("yandex_market.edit_content") or not request.user.has_perm("yandex_market.retry_sync"):
         raise PermissionDenied
     integration = get_object_or_404(Integration, pk=request.POST.get("integration"))
@@ -246,15 +251,8 @@ def new_offer(request):
     if kind not in {"cd", "tech"}:
         raise ValidationError("Неизвестный тип товара.")
     product = get_object_or_404({"cd": CD, "tech": Tech}[kind].objects.active(), pk=request.POST.get("product"))
-    offer_id = f"GB-{kind.upper()}-{product.pk}"
-    existing = YandexMarketClient(integration, actor=request.user).call("getOfferMappings", body={"offerIds": [offer_id]}).get("result", {}).get("offerMappings", [])
-    for row in existing:
-        if row.get("offer", {}).get("offerId") == offer_id:
-            remote = store_offer(integration, row)
-            messages.info(request, "Этот offerId уже существует на Маркете. Сначала подтвердите привязку существующей карточки.")
-            return redirect("yandex_market:bind", pk=remote.pk)
-    connection = create_offer(integration=integration, product_kind=kind, product_id=product.pk, actor=request.user)
-    return redirect("yandex_market:connection", pk=connection.pk)
+    messages.info(request, "Заполните локальный черновик. Создание доступно после расчёта FBS и подтверждения суммы.")
+    return redirect(reverse(f"nomenclature:{kind}_detail", args=[product.pk]) + f"?ym_open={integration.pk}#yandex")
 
 
 @access()
@@ -325,9 +323,22 @@ def content_action(request, pk):
         if not category_id.isdecimal() or int(category_id) <= 0:
             raise ValidationError("Укажите ID категории Маркета.")
         schema = refresh_category(int(category_id), client=YandexMarketClient(connection.integration, actor=request.user))
+    prepared_images = []
+    upload_revision = connection.revision
+    if action == "upload":
+        from .draft_images import MAX_IMAGE, prepare_images
+        uploads = request.FILES.getlist("images")
+        if not uploads or len(uploads) + connection.media.filter(active=True).count() > 30:
+            raise ValidationError("Выберите изображения; максимум 30 файлов.")
+        if any(upload.size > MAX_IMAGE for upload in uploads):
+            raise ValidationError("Изображение превышает 20 МБ.")
+        prepared_images = prepare_images(connection, [{"data": upload.read(MAX_IMAGE + 1)} for upload in uploads])
     with transaction.atomic():
         OfferConnection.objects.filter(pk=pk).update(revision=F("revision") + 1)
         connection = connection_query().get(pk=pk)
+        if action == "upload" and (connection.revision != upload_revision + 1 or not connection.active
+                or connection.product.is_archived or len(prepared_images) + connection.media.filter(active=True).count() > 30):
+            raise ValidationError("Карточка изменилась во время загрузки на Диск. Обновите страницу.")
         dirty = set(connection.dirty_fields)
         if action == "category":
             connection.category_id = schema.category_id
@@ -348,11 +359,8 @@ def content_action(request, pk):
             if field == "PICTURES":
                 connection.media.filter(active=True).update(active=False)
         elif action == "upload":
-            uploads = request.FILES.getlist("images")
-            if not uploads or len(uploads) + connection.media.filter(active=True).count() > 30:
-                raise ValidationError("Выберите изображения; максимум 30 файлов.")
-            for upload in uploads:
-                save_image(connection, upload)
+            for prepared in prepared_images:
+                save_image(connection, prepared=prepared)
             connection.content["pictures"] = []
             dirty.add("pictures")
         elif action == "media_order":
@@ -371,7 +379,7 @@ def content_action(request, pk):
         else:
             raise ValidationError("Неизвестное действие с контентом.")
         connection.dirty_fields = sorted(dirty)
-        connection.save(update_fields=["category_id", "parameters", "content", "dirty_fields", "delete_fields"])
+        connection.save(update_fields=["category_id", "parameters", "content", "dirty_fields", "delete_fields", "last_sent_state"])
         audit(connection.integration, request.user, action, pk)
         product_after_commit(pk)
     return redirect("yandex_market:connection", pk=pk)
@@ -452,7 +460,14 @@ def label_file(request, pk):
 
 def public_media(request, public_id):
     media = get_object_or_404(Media, public_id=public_id)
-    response = FileResponse(media.image.open("rb"), content_type="image/jpeg")
+    content_type = "image/png" if media.image.name.lower().endswith(".png") else "image/webp" if media.image.name.lower().endswith(".webp") else "image/jpeg"
+    try:
+        stream = media.image.open("rb")
+    except (MarketError, ValidationError, OSError):
+        response = HttpResponse("Изображение временно недоступно. Повторите запрос позже.", status=503, content_type="text/plain; charset=utf-8")
+        response["Cache-Control"] = "no-store"
+        return response
+    response = FileResponse(stream, content_type=content_type)
     response["Cache-Control"] = "public, max-age=86400"
     response["X-Content-Type-Options"] = "nosniff"
     return response

@@ -1,12 +1,14 @@
 """Контент отправляется только по изменённым полям, очистка всегда явная."""
 import ipaddress
+import hashlib
+import re
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 
-from .client import CONTRACTS
+from .client import CONTRACTS, json_bytes
 
 OFFER_SCHEMA = CONTRACTS["updateOfferMappings"]["request"]["properties"]["offerMappings"]["items"]["properties"]["offer"]
 LOCKED_CARD = "HAS_CARD_CAN_NOT_UPDATE"
@@ -84,6 +86,22 @@ def valid_gtin(value):
     return (10 - total % 10) % 10 == int(value[-1])
 
 
+def validate_commodity_codes(values, *, require_customs=False):
+    """Товарный код — строка; повторять один тип и терять ведущие нули нельзя."""
+    if values:
+        validate_schema(values, CONTENT_FIELDS["commodityCodes"], "Товарные коды")
+    seen = set()
+    for row in values or []:
+        kind, code = row["type"], row["code"]
+        if kind in seen:
+            raise ValidationError("Нельзя указывать несколько товарных кодов одного типа.")
+        seen.add(kind)
+        if kind == "CUSTOMS_COMMODITY_CODE" and not re.fullmatch(r"(?:[0-9]{10}|[0-9]{14})", code):
+            raise ValidationError("Код ТН ВЭД должен содержать 10 или 14 цифр без пробелов.")
+    if require_customs and "CUSTOMS_COMMODITY_CODE" not in seen:
+        raise ValidationError("Укажите код ТН ВЭД: найдите его для конкретного товара и внесите в поле «Код ТН ВЭД».")
+
+
 def api_numbers(value, schema):
     """JSONField хранит Decimal строкой; по контракту API возвращаем числовой тип."""
     kind = schema.get("type")
@@ -151,9 +169,32 @@ def validate_parameters(values, schema, *, require_all=True):
     return values
 
 
+def content_fingerprint(payload):
+    """Стабильный отпечаток: порядок ключей и точность записи чисел не меняют данные."""
+    def canonical(value):
+        if isinstance(value, dict):
+            return {key: canonical(value[key]) for key in sorted(value)}
+        if isinstance(value, list):
+            return [canonical(item) for item in value]
+        if isinstance(value, (Decimal, int)) and not isinstance(value, bool):
+            number = Decimal(value)
+            if not number.is_finite():
+                raise ValidationError("Неконечное число в подтверждаемом контенте.")
+            sign, digits, exponent = number.as_tuple()
+            if not any(digits):
+                return Decimal(0)
+            digits = list(digits)
+            while digits[-1] == 0:
+                digits.pop()
+                exponent += 1
+            return Decimal((sign, tuple(digits), exponent))
+        return value
+    return hashlib.sha256(json_bytes(canonical(payload))).hexdigest()
+
+
 def build_content(connection):
     fields = set(connection.content) if connection.is_new else set(connection.dirty_fields)
-    payload = {key: connection.content[key] for key in fields if key in CONTENT_FIELDS and key in connection.content}
+    payload = {key: connection.content[key] for key in sorted(fields) if key in CONTENT_FIELDS and key in connection.content}
     if connection.category_id and (connection.is_new or "marketCategoryId" in fields or "parameterValues" in fields):
         payload["marketCategoryId"] = connection.category_id
     if connection.is_new or "parameterValues" in fields:
@@ -165,8 +206,9 @@ def build_content(connection):
         if connection.parameters:
             payload["parameterValues"] = connection.parameters
     if "pictures" in fields and connection.media.filter(active=True).exists():
-        base = public_https(settings.YANDEX_MARKET_PUBLIC_URL)
-        payload["pictures"] = [f"{base}/integrations/yandex/media/{media.public_id}/" for media in connection.media.filter(active=True)]
+        from .disk_media import connection_urls, disk_token
+        disk_token(connection.integration)
+        payload["pictures"] = connection_urls(connection)
     if "weightDimensions" in payload:
         from .product_dimensions import connection_dimensions, dimensions_payload
         if connection.is_new:
@@ -188,6 +230,8 @@ def build_content(connection):
             public_https(url)
     for manual in payload.get("manuals", []):
         public_https(manual["url"])
+    if connection.is_new or "commodityCodes" in payload:
+        validate_commodity_codes(payload.get("commodityCodes", []), require_customs=connection.is_new)
     if any(not valid_gtin(code) for code in payload.get("barcodes", [])):
         raise ValidationError("Для Маркета нужны корректные GTIN; внутренний Code128 не подходит.")
     if connection.is_new:

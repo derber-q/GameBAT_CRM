@@ -1,0 +1,22 @@
+{% extends 'yandex_market/base.html' %}{% load l10n %}
+{% block heading %}{% if result.link %}Обновление карточки{% else %}Создание карточки{% endif %} · {{ product.name }}{% endblock %}
+{% block market_content %}
+<section class="panel">
+  {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+  {% for error in result.errors %}<p class="error-text">{{ error }}</p>{% endfor %}
+  <p>Подключение: {{ integration.name }} · категория {{ draft.category_id|default:'не выбрана' }} · ревизия {{ draft.revision }}.</p>
+  {% if result.calculation.ok %}<p>Рассчитанная цена FBS: <strong>{{ result.calculation.final_price }} ₽</strong>.</p>{% endif %}
+  {% if result.ok and not form.errors %}
+  <form method="post" class="stacked-form">{% csrf_token %}<input type="hidden" name="action" value="send"><input type="hidden" name="token" value="{{ result.token }}">
+    <label><input type="checkbox" name="confirm" value="yes" required> Подтверждаю содержимое ревизии {{ draft.revision }}, применение цены {{ result.calculation.final_price }} ₽ и {% if result.link %}обновление существующего предложения{% else %}создание карточки с выключенной продажей{% endif %}.</label>
+    <button class="button">Применить {{ result.calculation.final_price }} ₽ и {% if result.link %}отправить обновление{% else %}создать карточку{% endif %}</button>
+  </form>
+  {% else %}<p>Заполните недостающие данные. После сохранения CRM продолжит подготовку и покажет сумму для подтверждения.</p>{% endif %}
+  <p><a href="{{ back_url }}">Вернуться к тексту, характеристикам и изображениям</a></p>
+</section>
+<section class="panel"><h2>Параметры расчёта FBS</h2>
+  <p>Этот товар будет рассчитан для {{ integration.name }} и категории {{ draft.category_id|default:'не выбрана' }}. Общие тарифы меняются отдельно.</p>
+  <form method="post" class="stacked-form">{% csrf_token %}<input type="hidden" name="action" value="inputs">{{ form.version }}{{ form.non_field_errors }}<div class="product-form-grid">{% for field in form.visible_fields %}{% include 'nomenclature/_field.html' with field=field %}{% endfor %}</div>{% if form.can_edit %}<button class="button button-secondary">Сохранить параметры и продолжить</button>{% endif %}</form>
+  {% if perms.yandex_market.manage_settings %}<p><a href="{% url 'yandex_market:pricing_settings' integration.pk %}">Общие тарифы подключения</a></p>{% endif %}
+</section>
+{% endblock %}

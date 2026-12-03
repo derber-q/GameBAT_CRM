@@ -14,6 +14,101 @@ from integrations.models import AvitoProductProfile, AvitoRemoteListing, AvitoLi
 
 
 class AvitoOrderTests(TestCase):
+    def test_old_extension_cannot_submit_multi_order_as_thumbnail_titles(self):
+        from .models import AvitoBrowserOrder
+        response=self.client.post(reverse('sales:avito_bridge'),{'action':'draft',
+            'order':{**self.payload,'titles':['First','Second','Third']}},content_type='application/json')
+        self.assertEqual(response.status_code,400)
+        self.assertIn('Обновите расширение',response.json()['message'])
+        self.assertFalse(AvitoBrowserOrder.objects.exists())
+
+    def test_preview_for_print_does_not_replace_complete_composition(self):
+        from .avito_orders import prepare_order,validate_sale_composition
+        from django.core.exceptions import ValidationError
+        preview=prepare_order({**self.payload,'expected_count':5},self.user,preview=True)
+        with self.assertRaisesMessage(ValidationError,'только превью'):
+            validate_sale_composition(preview,[{'product_type':'cd','product_id':self.product.pk,'quantity':5}])
+        full=prepare_order({**self.payload,'items':[{'title':'All five','listing_id':'123','quantity':5}],'expected_count':5},self.user)
+        prepare_order({**self.payload,'expected_count':5},self.user,preview=True)
+        full.refresh_from_db()
+        self.assertEqual(full.items,[{'title':'All five','listing_id':'123','quantity':5}])
+        self.assertEqual(full.expected_count,5)
+        validate_sale_composition(full,[{'product_type':'cd','product_id':self.product.pk,'quantity':5}])
+
+    def test_invalid_composition_does_not_create_order(self):
+        from .avito_orders import prepare_order
+        from .models import AvitoBrowserOrder
+        from django.core.exceptions import ValidationError
+        for changed in ({'titles':'not a list'},{'items':[]},
+                {'items':[{'title':'Test','quantity':True}]},
+                {'items':[{'title':'Test','listing_id':'9999999999999999999'}]},
+                {'expected_count':True}):
+            with self.subTest(changed=changed),self.assertRaises(ValidationError):
+                prepare_order({**self.payload,**changed},self.user)
+        self.assertEqual(AvitoBrowserOrder.objects.count(),0)
+
+    def test_same_product_from_multiple_listings_keeps_total_and_requires_manual_match(self):
+        from .avito_orders import prepare_order,initial_lines,validate_sale_composition
+        from django.core.exceptions import ValidationError
+        order=prepare_order({**self.payload,'items':[
+            {'title':'First','listing_id':'123','quantity':2},
+            {'title':'Second','listing_id':'123','quantity':1},
+            {'title':'Unknown','quantity':1}],'expected_count':4},self.user)
+        self.assertEqual(initial_lines(order)[0]['quantity'],3)
+        lines=[{'product_type':'cd','product_id':self.product.pk,'quantity':4}]
+        with self.assertRaisesMessage(ValidationError,'Не сопоставлены'):
+            validate_sale_composition(order,lines)
+        validate_sale_composition(order,lines,confirmed=True)
+        with self.assertRaises(ValidationError):
+            validate_sale_composition(order,[{**lines[0],'quantity':2}],confirmed=True)
+
+    def test_refreshed_composition_changes_local_draft_source(self):
+        from .avito_orders import prepare_order
+        order=prepare_order(self.payload,self.user)
+        url=reverse('sales:avito_create',args=[order.pk])
+        before=self.client.get(url).context['avito_composition_version']
+        prepare_order({**self.payload,'items':[{'title':'Renamed','listing_id':'123','quantity':2}],'expected_count':2},self.user)
+        after=self.client.get(url).context['avito_composition_version']
+        self.assertNotEqual(before,after)
+
+    def test_complete_five_and_nine_item_orders_use_listing_ids_and_quantities(self):
+        from .avito_orders import prepare_order,initial_lines
+        for count in (5,9):
+            with self.subTest(count=count):
+                items=[]
+                for n in range(count):
+                    game=CD.objects.create(name=f'Bundle {count}-{n}',platform=self.product.platform,avito_price=100)
+                    profile=AvitoProductProfile.objects.create(cd=game)
+                    listing=AvitoRemoteListing.objects.create(avito_item_id=count*1000+n,title=f'Old title {count}-{n}')
+                    AvitoListingConnection.objects.create(profile=profile,remote_listing=listing)
+                    items.append({'title':f'Renamed {count}-{n}','listing_id':str(listing.avito_item_id),'quantity':1})
+                order=prepare_order({**self.payload,'order_id':str(count),'items':items,'titles':[x['title'] for x in items],'expected_count':count},self.user)
+                self.assertEqual(len(initial_lines(order)),count)
+                self.assertEqual(sum(r['quantity'] for r in initial_lines(order)),count)
+
+    def test_incomplete_preview_is_rejected_and_existing_draft_can_receive_full_composition(self):
+        from .avito_orders import prepare_order
+        from django.core.exceptions import ValidationError
+        order=prepare_order(self.payload,self.user)
+        with self.assertRaises(ValidationError):prepare_order({**self.payload,'expected_count':9},self.user)
+        items=[{'title':'Synthetic listing','listing_id':'123','quantity':9}]
+        updated=prepare_order({**self.payload,'items':items,'expected_count':9},self.user)
+        self.assertEqual(updated.pk,order.pk)
+        from .avito_orders import initial_lines
+        self.assertEqual(initial_lines(updated)[0]['quantity'],9)
+
+    def test_partial_matching_is_visible_and_cannot_be_saved_silently(self):
+        from .avito_orders import prepare_order
+        from .models import Sale
+        order=prepare_order({**self.payload,'titles':['Synthetic listing','Unknown second listing']},self.user)
+        url=reverse('sales:avito_create',args=[order.pk])
+        response=self.client.get(url)
+        self.assertContains(response,'Не сопоставлены')
+        data=dict(warehouse=self.warehouse.pk,note='Test',product_type='cd',product_id=self.product.pk,
+            quantity=1,unit_discount=0,payment_method='bank_transfer_postpay')
+        self.assertEqual(self.client.post(url,data).status_code,200)
+        self.assertFalse(Sale.objects.exists())
+
     def setUp(self):
         self.user = User.objects.create_superuser('avito-orders-test')
         self.client.force_login(self.user)

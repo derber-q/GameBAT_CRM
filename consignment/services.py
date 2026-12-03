@@ -571,8 +571,8 @@ def restore_consignment_sale_lines(*, actor, sale, delete=False):
 
 
 @transaction.atomic
-def record_consignment_sale(*, actor, product_type, stock_id, quantity, payment_method):
-    """Фиксирует продажу с реализации без повторного списания со склада."""
+def record_consignment_sale(*, actor, product_type, stock_id, quantity, payment_method, stock_lines=None):
+    """Одна продажа, отдельный исторический снимок каждой списанной партии."""
     allowed_payment_methods = {Sale.PaymentMethod.CASH, Sale.PaymentMethod.BANK_ACCOUNT}
     if payment_method not in allowed_payment_methods:
         raise ValidationError("Выберите наличные или банковский перевод.")
@@ -581,6 +581,17 @@ def record_consignment_sale(*, actor, product_type, stock_id, quantity, payment_
         stock = stock_model.objects.select_related("warehouse", "platform").get(pk=stock_id)
     except stock_model.DoesNotExist as exc:
         raise ValidationError("Остаток товара на реализации не найден.") from exc
+    quantity = _positive_quantity(quantity)
+    if stock_lines is None:
+        stock_lines = [{"product_type": product_type, "stock_id": stock_id, "quantity": quantity}]
+    else:
+        from .grouping import stock_group_key
+        rows = list(stock_model.objects.select_for_update().filter(pk__in=[line['stock_id'] for line in stock_lines]))
+        if (len(rows) != len(stock_lines) or not rows
+                or any(stock_group_key(row, product_type) != stock_group_key(stock, product_type) for row in rows)
+                or any(line['product_type'] != product_type for line in stock_lines)
+                or sum(_positive_quantity(line['quantity']) for line in stock_lines) != quantity):
+            raise ValidationError('Партии продажи не соответствуют объединённой строке.')
     now = timezone.now()
     from partners.models import Partner
     partner = Partner.objects.filter(platform=stock.platform).first()
@@ -597,18 +608,18 @@ def record_consignment_sale(*, actor, product_type, stock_id, quantity, payment_
     sale.save(update_fields=("visible_id",))
     items = consume_consignment_sale_lines(
         actor=actor, sale=sale,
-        lines=[{"product_type": product_type, "stock_id": stock_id, "quantity": quantity}],
+        lines=stock_lines,
     )
-    snapshot = items[0]
-    sale_item_model.objects.create(
-        sale=sale, quantity=snapshot.quantity, unit_price=snapshot.unit_price,
-        unit_discount=0, line_total=snapshot.line_total,
-        product_name_snapshot=snapshot.product_name_snapshot,
-        article_snapshot=snapshot.article_snapshot,
-        unit_cost_snapshot=snapshot.unit_cost_snapshot,
-        **{product_field: snapshot.product},
-    )
-    sale.total_amount = items[0].line_total
+    for snapshot in items:
+        sale_item_model.objects.create(
+            sale=sale, quantity=snapshot.quantity, unit_price=snapshot.unit_price,
+            unit_discount=0, line_total=snapshot.line_total,
+            product_name_snapshot=snapshot.product_name_snapshot,
+            article_snapshot=snapshot.article_snapshot,
+            unit_cost_snapshot=snapshot.unit_cost_snapshot,
+            **{product_field: snapshot.product},
+        )
+    sale.total_amount = sum((item.line_total for item in items), Decimal('0.00'))
     sale.cash_received_amount = sale.total_amount
     sale.save(update_fields=("total_amount", "cash_received_amount"))
     if payment_method == Sale.PaymentMethod.CASH:

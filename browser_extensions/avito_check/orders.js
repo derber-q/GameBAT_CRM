@@ -22,7 +22,9 @@
     const carrier = paragraphs.find(t => carriers.some(c => t.toLowerCase() === c.toLowerCase())) ||
       (candidate&&candidate.length<=100&&!/₽/.test(candidate)&&/[A-Za-zА-Яа-яЁё]/.test(candidate)?candidate:'');
     const price = paragraphs[priceIndex];
+    const count=price?.match(/(?:·|•)\s*(\d+)\s*товар(?:ов|а)?(?=\s|$|[·,.])/i)?.[1];
     return {order_id:id, carrier, amount:price ? price.split('₽')[0].replace(/\s/g,'').replace(',','.') : null,
+      expected_count:count?Number(count):null,
       titles:Array.from(row.querySelectorAll('[data-marker="images-row"] img[alt]')).map(n => normalize(n.alt)).filter(Boolean),
       status:normalize(row.querySelector('[data-marker="order-status"]')?.textContent)};
   }
@@ -70,7 +72,12 @@
   }
   globalThis.ResourceAvitoOrders = {rowData, labelData};
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
-    if (sender.id !== chrome.runtime.id || sender.tab || !['resource-orders:label','resource-orders:label_capture'].includes(message?.type)) return false;
+    if (sender.id !== chrome.runtime.id || sender.tab || !['resource-orders:label','resource-orders:label_capture','resource-orders:products'].includes(message?.type)) return false;
+    if(message.type==='resource-orders:products'){
+      const result=ResourceAvitoOrderProducts.read(message.order_id,message.expected_count);
+      if(!result.ok)ResourceAvitoOrderProducts.reveal();
+      reply(result);return false;
+    }
     if(message.type==='resource-orders:label_capture'){
       captureArea().then(reply,error=>reply({ok:false,message:error.message||'Не удалось прочитать изображение кода Avito.'}));
       return true;

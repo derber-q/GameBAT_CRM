@@ -4,7 +4,7 @@
 
 Справочник исходников и метаданных схемы, без рабочих записей/ключей. Перегенерация: `.venv/Scripts/python.exe scripts/build_technical_reference.py`.
 
-Конкретных собственных моделей: **200**.
+Конкретных собственных моделей: **204**.
 
 Метаданные моделей не показывают значения записей. `blank/null/editable` не заменяют ограничения формы, permissions и проверки сервиса. `on_delete=CASCADE` не означает разрешённое пользовательское удаление документа.
 
@@ -1363,7 +1363,7 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
 ## `sales.AvitoBrowserOrder` — avito browser order
 
-AvitoBrowserOrder(id, external_id, titles, carrier, displayed_amount, sale, creation_key, created_by, created_at)
+AvitoBrowserOrder(id, external_id, titles, items, expected_count, carrier, displayed_amount, sale, creation_key, created_by, created_at)
 
 Таблица `sales_avitobrowserorder`; порядок `[]`.
 
@@ -1372,6 +1372,8 @@ AvitoBrowserOrder(id, external_id, titles, carrier, displayed_amount, sale, crea
 | `id` | BigAutoField; null=False; blank=True; editable=True | ID |
 | `external_id` | CharField; null=False; blank=False; editable=True; max_length=64 | external id |
 | `titles` | JSONField; null=False; blank=False; editable=True | titles |
+| `items` | JSONField; null=False; blank=True; editable=True | items |
+| `expected_count` | PositiveIntegerField; null=True; blank=True; editable=True | expected count |
 | `carrier` | CharField; null=False; blank=True; editable=True; max_length=100 | carrier |
 | `displayed_amount` | DecimalField; null=True; blank=False; editable=True; max_digits=20; decimal_places=2 | displayed amount |
 | `sale` | OneToOneField; null=True; blank=False; editable=True | sale → sales.Sale; on_delete=PROTECT |
@@ -3448,6 +3450,36 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
 Ограничения: `[]`; unique_together: `[]`.
 
+## `digital_sales.ManualRequestDraft` — manual request draft
+
+Личный черновик сотрудника; суммы и выдача применяются только при подтверждении.
+
+Таблица `digital_sales_manualrequestdraft`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | UUIDField; null=False; blank=False; editable=False; max_length=32 | id |
+| `access` | ForeignKey; null=False; blank=False; editable=True | access → telegram_bots.StaffBotAccess; on_delete=PROTECT |
+| `request` | ForeignKey; null=False; blank=False; editable=True | request → digital_sales.CustomerRequest; on_delete=PROTECT |
+| `request_revision` | PositiveIntegerField; null=False; blank=False; editable=True | request revision |
+| `order_revision` | PositiveIntegerField; null=False; blank=False; editable=True | order revision |
+| `source_signature` | CharField; null=False; blank=False; editable=True; max_length=64 | source signature |
+| `revision` | PositiveIntegerField; null=False; blank=False; editable=True | revision |
+| `stage` | CharField; null=False; blank=False; editable=True; max_length=20 | stage |
+| `state` | CharField; null=False; blank=False; editable=True; max_length=16 | state |
+| `cost` | DecimalField; null=True; blank=True; editable=True; max_digits=20; decimal_places=2 | cost |
+| `price` | DecimalField; null=True; blank=True; editable=True; max_digits=20; decimal_places=2 | price |
+| `encrypted_result` | TextField; null=False; blank=True; editable=True | encrypted result |
+| `result_mode` | CharField; null=False; blank=True; editable=True; max_length=16 | result mode |
+| `sale` | ForeignKey; null=True; blank=False; editable=True | sale → sales.Sale; on_delete=PROTECT |
+| `expires_at` | DateTimeField; null=False; blank=False; editable=True | expires at |
+| `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
+| `updated_at` | DateTimeField; null=False; blank=True; editable=False | updated at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<CheckConstraint: condition=(AND: (OR: ('cost__isnull', True), ('cost__gte', 0)), (OR: ('price__isnull', True), ('price__gt', 0))) name='digital_manual_draft_money'>]`; unique_together: `()`.
+
 ## `digital_prices.Integration` — integration
 
 Integration(id, enabled, encrypted_key, daily_enabled, daily_at, timezone_name, revision, last_success_at, next_at, error_category, manual_sheet_enabled, manual_sheet_url, manual_sheet_last_success_at, manual_sheet_error_category)
@@ -4212,6 +4244,75 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 
 Ограничения: `[]`; unique_together: `[]`.
 
+## `yandex_market.YandexCardDraft` — yandex card draft
+
+Локальная подготовка: наличие черновика не разрешает внешний обмен.
+
+Таблица `yandex_market_yandexcarddraft`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `integration` | ForeignKey; null=False; blank=False; editable=True | integration → yandex_market.Integration; on_delete=PROTECT |
+| `cd` | ForeignKey; null=True; blank=True; editable=True | cd → catalog.CD; on_delete=PROTECT |
+| `tech` | ForeignKey; null=True; blank=True; editable=True | tech → catalog.Tech; on_delete=PROTECT |
+| `category_id` | PositiveBigIntegerField; null=True; blank=True; editable=True | category id |
+| `content` | JSONField; null=False; blank=True; editable=True | content |
+| `parameters` | JSONField; null=False; blank=True; editable=True | parameters |
+| `sources` | JSONField; null=False; blank=True; editable=True | sources |
+| `review_required` | JSONField; null=False; blank=True; editable=True | review required |
+| `status` | CharField; null=False; blank=False; editable=True; max_length=16 | status; choices: draft → Черновик; queued → Отправка запрошена |
+| `revision` | PositiveIntegerField; null=False; blank=False; editable=True | revision |
+| `updated_at` | DateTimeField; null=False; blank=True; editable=False | updated at |
+| `updated_by` | ForeignKey; null=True; blank=True; editable=True | updated by → accounts.User; on_delete=PROTECT |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[<CheckConstraint: condition=(OR: (AND: ('cd__isnull', False), ('tech__isnull', True)), (AND: ('cd__isnull', True), ('tech__isnull', False))) name='ym_draft_exact_product'>, <UniqueConstraint: fields=('integration', 'cd') name='ym_draft_unique_cd' condition=(AND: ('cd__isnull', False))>, <UniqueConstraint: fields=('integration', 'tech') name='ym_draft_unique_tech' condition=(AND: ('tech__isnull', False))>]`; unique_together: `()`.
+
+## `yandex_market.YandexDraftImage` — yandex draft image
+
+YandexDraftImage(id, draft, image, position, source, rights_status, rights_confirmed_by, active, created_at)
+
+Таблица `yandex_market_yandexdraftimage`; порядок `['position', 'id']`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | BigAutoField; null=False; blank=True; editable=True | ID |
+| `draft` | ForeignKey; null=False; blank=False; editable=True | draft → yandex_market.YandexCardDraft; on_delete=PROTECT |
+| `image` | FileField; null=False; blank=False; editable=True; max_length=255 | image |
+| `position` | PositiveIntegerField; null=False; blank=False; editable=True | position |
+| `source` | JSONField; null=False; blank=True; editable=True | source |
+| `rights_status` | CharField; null=False; blank=False; editable=True; max_length=40 | rights status |
+| `rights_confirmed_by` | ForeignKey; null=True; blank=True; editable=True | rights confirmed by → accounts.User; on_delete=PROTECT |
+| `active` | BooleanField; null=False; blank=False; editable=True | active |
+| `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[]`; unique_together: `()`.
+
+## `yandex_market.YandexCardImport` — yandex card import
+
+Недоверенный ZIP хранится закрыто до подтверждения конкретным сотрудником.
+
+Таблица `yandex_market_yandexcardimport`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `id` | UUIDField; null=False; blank=False; editable=False; max_length=32 | id |
+| `draft` | ForeignKey; null=False; blank=False; editable=True | draft → yandex_market.YandexCardDraft; on_delete=PROTECT |
+| `created_by` | ForeignKey; null=False; blank=False; editable=True | created by → accounts.User; on_delete=PROTECT |
+| `revision` | PositiveIntegerField; null=False; blank=False; editable=True | revision |
+| `archive` | FileField; null=False; blank=False; editable=True; max_length=255 | archive |
+| `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
+| `expires_at` | DateTimeField; null=False; blank=False; editable=True | expires at |
+| `applied_at` | DateTimeField; null=True; blank=True; editable=True | applied at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[]`; unique_together: `[]`.
+
 ## `yandex_market.Media` — media
 
 Media(id, connection, public_id, image, position, active, created_at)
@@ -4223,7 +4324,7 @@ Media(id, connection, public_id, image, position, active, created_at)
 | `id` | BigAutoField; null=False; blank=True; editable=True | ID |
 | `connection` | ForeignKey; null=False; blank=False; editable=True | connection → yandex_market.OfferConnection; on_delete=PROTECT |
 | `public_id` | UUIDField; null=False; blank=False; editable=False; max_length=32 | public id |
-| `image` | FileField; null=False; blank=False; editable=True; max_length=100 | image |
+| `image` | FileField; null=False; blank=False; editable=True; max_length=255 | image |
 | `position` | PositiveIntegerField; null=False; blank=False; editable=True | position |
 | `active` | BooleanField; null=False; blank=False; editable=True | active |
 | `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
