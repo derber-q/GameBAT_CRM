@@ -17,7 +17,7 @@ from django.utils import timezone
 from accounts.models import User
 from catalog.models import CD, Platform, BarcodeRegistry, Tech, Brand, ProductType
 from catalog.removal import evaluate_product_removal
-from sales.models import Sale
+from sales.models import MarketOrderAttention, Sale
 from sales.services import advance_order_status, cancel_sale
 from warehouse.models import CDWarehouseStock, Warehouse
 from .client import MarketError, YandexMarketClient, json_bytes
@@ -294,6 +294,108 @@ class MarketTests(TestCase):
         excess.refresh_from_db()
         self.assertIsNone(excess.accepted_at)
         self.assertEqual(self.stock_quantity(), 9)
+
+    def test_full_refund_cancels_before_receipt_and_notifies_once(self):
+        order = import_order(self.integration, self.payload(status="DELIVERED", substatus=""))
+        base = {"orderId": 123, "shipmentStatus": "READY_FOR_PICKUP", "refundStatus": "REFUNDED"}
+        first = save_return(order, {**base, "id": 8, "items": [{"shopSku": "0007-old", "count": 2}]})
+        self.client.force_login(self.user)
+        sale_url = reverse("sales:detail", args=[order.sale_id])
+        self.assertIsNone(first.accepted_at)
+        self.assertEqual(self.stock_quantity(), 7)
+        first = save_return(order, {**first.snapshot, "shipmentStatus": "PICKED"})
+        self.assertEqual(first.warehouse_id, order.sale.warehouse_id)
+        order.sale.refresh_from_db()
+        self.assertFalse(order.sale.is_cancelled)
+        self.assertEqual(self.stock_quantity(), 9)
+        last_payload = {**base, "id": 9, "items": [{"shopSku": "0007-old", "count": 1}]}
+        last = save_return(order, {**last_payload, "refundStatus": "REFUND_IN_PROGRESS"})
+        save_return(order, {**last_payload, "items": [{"shopSku": "0007-old", "count": 1,
+                    "decisions": [{"decisionType": "PARTIAL_MONEY_REFUND"}]}]})
+        order.sale.refresh_from_db()
+        self.assertFalse(order.sale.is_cancelled)
+        self.assertEqual(self.stock_quantity(), 9)
+        save_return(order, last_payload)
+        save_return(order, last_payload)
+        order.sale.refresh_from_db()
+        self.assertTrue(order.sale.is_cancelled)
+        self.assertEqual(order.attention_events.filter(kind=MarketOrderAttention.Kind.RETURNED).count(), 1)
+        alerts = self.client.get(reverse("sales:market_notifications")).json()["orders"]
+        self.assertEqual([alert["label"] for alert in alerts], ["Возврат заказа Яндекса №123"])
+        self.assertEqual(self.stock_quantity(), 9)
+        last.refresh_from_db()
+        self.assertIsNone(last.accepted_at)
+        picked_payload = {**last_payload, "shipmentStatus": "PICKED"}
+        save_return(order, picked_payload)
+        save_return(order, picked_payload)
+        last.refresh_from_db()
+        self.assertIsNotNone(last.accepted_at)
+        self.assertEqual(self.stock_quantity(), 10)
+        self.assertNotContains(self.client.get(sale_url), "Возврат Маркета · принять на склад")
+
+    def test_return_poll_receives_picked_while_general_reconciliation_waits(self):
+        self.enable()
+        order = import_order(self.integration, self.payload(status="DELIVERED", substatus=""))
+        waiting = {"id": 8, "orderId": 123, "shipmentStatus": "READY_FOR_PICKUP",
+                   "items": [{"shopSku": "0007-old", "count": 1}]}
+        returned = save_return(order, waiting)
+        next_reconciliation = timezone.now() + timedelta(minutes=30)
+        general_job = SyncJob.objects.create(
+            integration=self.integration, key=f"ym:{self.integration.pk}:periodic", kind="reconcile",
+            run_after=next_reconciliation, last_error="API не вернул свежие остатки.",
+        )
+        self.assertIsNone(returned.accepted_at)
+        self.assertEqual(self.stock_quantity(), 7)
+        picked = {**waiting, "shipmentStatus": "PICKED"}
+        with patch.object(YandexMarketClient, "call", return_value={"result": {"returns": [picked]}}) as api:
+            self.assertTrue(process_one_job())
+            returned.refresh_from_db()
+            self.assertEqual(returned.status, "PICKED")
+            self.assertIsNotNone(returned.accepted_at)
+            self.assertEqual(self.stock_quantity(), 8)
+
+            poll = SyncJob.objects.get(integration=self.integration, kind="returns")
+            self.assertEqual(poll.state, "pending")
+            self.assertEqual(poll.last_error, "")
+            self.assertAlmostEqual((poll.run_after - poll.updated_at).total_seconds(), 300, delta=1)
+            poll.run_after = timezone.now()
+            poll.save(update_fields=["run_after"])
+            self.assertTrue(process_one_job())
+            self.assertEqual([call.args[0] for call in api.call_args_list], ["getReturns", "getReturns"])
+
+        self.assertEqual(self.stock_quantity(), 8)
+        self.assertEqual(order.lines.get().returned_quantity, 1)
+        self.assertFalse(WebhookEvent.objects.exists())
+        general_job.refresh_from_db()
+        self.assertEqual(general_job.run_after, next_reconciliation)
+
+    def test_picked_return_without_physical_goods_does_not_increase_stock(self):
+        order = import_order(self.integration, self.payload(status="DELIVERED", substatus=""))
+        returned = save_return(order, {"id": 8, "orderId": 123, "shipmentStatus": "PICKED", "fastReturn": True,
+                                       "items": [{"shopSku": "0007-old", "count": 3}]})
+        self.assertIsNone(returned.accepted_at)
+        self.assertEqual(self.stock_quantity(), 7)
+
+    def test_incomplete_picked_snapshot_can_be_corrected_by_later_sync(self):
+        order = import_order(self.integration, self.payload(status="DELIVERED", substatus=""))
+        payload = {"id": 8, "orderId": 123, "shipmentStatus": "PICKED", "items": []}
+        returned = save_return(order, payload)
+        self.assertIsNone(returned.accepted_at)
+        self.assertTrue(returned.last_error)
+        self.assertEqual(self.stock_quantity(), 7)
+        returned = save_return(order, {**payload, "items": [{"shopSku": "0007-old", "count": 3}]})
+        self.assertIsNotNone(returned.accepted_at)
+        self.assertFalse(returned.last_error)
+        self.assertEqual(self.stock_quantity(), 10)
+
+    def test_market_order_returned_status_cancels_without_awaiting_return_details(self):
+        order = import_order(self.integration, self.payload(status="DELIVERED", substatus=""))
+        import_order(self.integration, self.payload(status="PARTIALLY_RETURNED", substatus=""))
+        self.assertFalse(Sale.objects.get(pk=order.sale_id).is_cancelled)
+        import_order(self.integration, self.payload(status="RETURNED", substatus=""))
+        self.assertTrue(Sale.objects.get(pk=order.sale_id).is_cancelled)
+        self.assertEqual(self.stock_quantity(), 7)
+        self.assertEqual(order.attention_events.filter(kind=MarketOrderAttention.Kind.RETURNED).count(), 1)
 
     def test_boxes_must_match_counts_and_parts(self):
         order = import_order(self.integration, self.payload())

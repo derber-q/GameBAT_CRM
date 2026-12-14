@@ -19,8 +19,8 @@ class ManualPriceMigrationTests(TransactionTestCase):
         cd=CD.objects.create(name='Legacy title',platform=platform)
         profile=AvitoProductProfile.objects.create(cd=cd)
         executor=MigrationExecutor(connection)
-        executor.migrate(self.before)
         try:
+            executor.migrate(self.before)
             old=executor.loader.project_state(self.before).apps
             model=old.get_model('integrations','AvitoManualPrice')
             model.objects.create(profile_id=profile.pk,price='1234.56',recorded_at=timezone.now(),recorded_by_id=user.pk)
@@ -36,4 +36,5 @@ class ManualPriceMigrationTests(TransactionTestCase):
                 recorded_at=timezone.now(),recorded_by_id=user.pk)
             self.assertEqual(new.objects.filter(profile_id=profile.pk).count(),2)
         finally:
-            MigrationExecutor(connection).migrate(self.after)
+            restore=MigrationExecutor(connection)
+            restore.migrate(restore.loader.graph.leaf_nodes())

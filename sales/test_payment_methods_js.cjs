@@ -32,4 +32,27 @@ change(env.payment, 'partner_debt');
 assert.equal(env.received.disabled, true);
 assert.equal(env.receivedContainer.hidden, true);
 assert.match(env.paymentHint.textContent, /увеличит долг партнёра/);
+const deferred = environment('sale', [{product_type: 'cd', product_id: 1, label: 'Игра', quantity: 1,
+  unit_price: '10000.00', warehouse_stock: 100}], true);
+deferred.form.dataset.tripPrepaymentDeferred = 'true';
+change(deferred.payment, 'prepayment_account');
+assert.match(deferred.paymentHint.textContent, /при общей финализации рейса/);
+assert.match(deferred.paymentHint.textContent, /останется неоплаченной/);
+const qr = environment('sale', [{product_type: 'cd', product_id: 1, label: 'Игра', quantity: 1,
+  unit_price: '10000.00', warehouse_stock: 100}], true, null,
+  {rates: {qr_sbp: 8332000, qr_pay: 10335400, qr_card: 10939388}, scale: 100000000});
+for (const [method, fee, total] of [['qr_sbp', '833,20', '10833,20'],
+  ['qr_pay', '1033,54', '11033,54'], ['qr_card', '1093,94', '11093,94']]) {
+  change(qr.payment, method);
+  assert.equal(qr.qrFee.hidden, false);
+  assert.equal(qr.qrFee.textContent.replace(/\s/g, ''), fee + '₽');
+  assert.equal(qr.total.textContent.replace(/\s/g, ''), total + '₽');
+  assert.equal(qr.received.disabled, true);
+}
+change(qr.saleType, 'wholesale');
+assert.equal(qr.payment.value, 'cash');
+assert.equal(qr.qrFee.hidden, true);
+assert(qr.payment.children.every(option => option.hidden && option.disabled));
+change(qr.saleType, 'retail');
+assert(qr.payment.children.every(option => !option.hidden && !option.disabled));
 console.log('Способы оплаты: маркетплейсы, ручной выбор, постоплата и суммы банковского перевода — OK.');

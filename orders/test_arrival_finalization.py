@@ -1,11 +1,15 @@
 """Общая финализация сохраняет сумму рейса и не проводит его документы."""
 from decimal import Decimal
+import uuid
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from .test_arrival_documents import ArrivalDocumentFixture
 from .arrival_finalization import finalization_rows, finalize_arrival, readiness
 from .arrival import reduce_received
 from supplies.services import confirm_supply_price_review
+from creditors.models import PrepaymentTransaction
+from creditors.prepayments import fund_prepayment
+from cash.models import CashTransaction
 from sales.services import cancel_sale, advance_order_status, mark_sale_paid
 
 
@@ -35,6 +39,87 @@ class ArrivalFinalizationFixture(ArrivalDocumentFixture):
 
 
 class ArrivalFinalizationTests(ArrivalFinalizationFixture, TestCase):
+    def test_prepayment_account_sale_after_finalization_debits_only_partner_balance(self):
+        sale, _ = self.prepare()
+        self.finalize()
+        cancel_sale(actor=self.user, sale_id=sale.pk, comment='Переоформление со счёта предоплаты')
+        entry = fund_prepayment(actor=self.user, creditor_id=self.partner.creditor_id,
+            warehouse_id=self.warehouse.pk, amount='50000', money_source_type='bank',
+            operation_key=uuid.uuid4())
+        cash_count = CashTransaction.objects.count()
+
+        prepaid_sale = self.sale(payment_method='prepayment_account')
+
+        self.partner.creditor.refresh_from_db()
+        self.arrival.refresh_from_db()
+        movement = PrepaymentTransaction.objects.get(sale=prepaid_sale,
+            kind=PrepaymentTransaction.Kind.PAYMENT)
+        self.assertTrue(self.arrival.finalized)
+        self.assertTrue(prepaid_sale.is_completed)
+        self.assertEqual(prepaid_sale.payment_status, prepaid_sale.PaymentStatus.PAID)
+        self.assertEqual(prepaid_sale.order_status, prepaid_sale.OrderStatus.DELIVERED)
+        self.assertEqual(prepaid_sale.cash_received_amount, Decimal('0.00'))
+        self.assertEqual(prepaid_sale.prepayment_used_amount, prepaid_sale.total_amount)
+        self.assertEqual((movement.amount, movement.old_balance, movement.new_balance),
+            (prepaid_sale.total_amount, entry.new_balance, entry.new_balance-prepaid_sale.total_amount))
+        self.assertEqual(self.partner.creditor.prepayment_balance, entry.new_balance-prepaid_sale.total_amount)
+        self.assertFalse(CashTransaction.objects.filter(sale=prepaid_sale).exists())
+        self.assertEqual(CashTransaction.objects.count(), cash_count)
+
+    def test_prepayment_account_sale_is_deferred_until_trip_finalization(self):
+        self.arrival = self.arrive()
+        entry = fund_prepayment(actor=self.user, creditor_id=self.partner.creditor_id,
+            warehouse_id=self.warehouse.pk, amount='50000', money_source_type='bank',
+            operation_key=uuid.uuid4())
+        sale = self.sale(payment_method='prepayment_account')
+        self.supply()
+
+        self.partner.creditor.refresh_from_db()
+        self.assertEqual(sale.payment_status, sale.PaymentStatus.UNPAID)
+        self.assertTrue(sale.deferred_trip_prepayment)
+        operation = sale.trip_operation
+        self.assertEqual(operation.calculation['payment_method_after_finalization'],
+            sale.PaymentMethod.PREPAYMENT_ACCOUNT)
+        self.assertEqual(sale.prepayment_used_amount, Decimal('0.00'))
+        self.assertEqual(self.partner.creditor.prepayment_balance, entry.new_balance)
+        self.assertFalse(PrepaymentTransaction.objects.filter(sale=sale).exists())
+        with self.assertRaisesMessage(ValidationError, 'финализацию всего рейса'):
+            mark_sale_paid(actor=self.user, sale_id=sale.pk, payment_method=sale.PaymentMethod.PREPAYMENT_ACCOUNT)
+
+        self.arrival.refresh_from_db()
+        self.finalize()
+        self.finalize()
+
+        sale.refresh_from_db()
+        self.partner.creditor.refresh_from_db()
+        movement = PrepaymentTransaction.objects.get(sale=sale, kind=PrepaymentTransaction.Kind.PAYMENT)
+        self.assertEqual(sale.payment_status, sale.PaymentStatus.PAID)
+        self.assertEqual(sale.payment_method, sale.PaymentMethod.PREPAYMENT_ACCOUNT)
+        self.assertFalse(sale.deferred_trip_prepayment)
+        self.assertTrue(sale.is_completed)
+        self.assertEqual(sale.prepayment_used_amount, sale.total_amount)
+        self.assertEqual(movement.amount, sale.total_amount)
+        self.assertEqual(self.partner.creditor.prepayment_balance, entry.new_balance-sale.total_amount)
+        self.assertFalse(CashTransaction.objects.filter(sale=sale).exists())
+
+    def test_insufficient_prepaid_balance_rolls_back_trip_finalization(self):
+        self.arrival = self.arrive()
+        sale = self.sale(payment_method='prepayment_account')
+        self.supply()
+        self.arrival.refresh_from_db()
+
+        with self.assertRaisesMessage(ValidationError, 'Недостаточно предоплаты'):
+            self.finalize()
+
+        self.arrival.refresh_from_db()
+        sale.refresh_from_db()
+        self.partner.creditor.refresh_from_db()
+        self.assertFalse(self.arrival.finalized)
+        self.assertEqual(sale.payment_status, sale.PaymentStatus.UNPAID)
+        self.assertTrue(sale.deferred_trip_prepayment)
+        self.assertEqual(self.partner.creditor.prepayment_balance, Decimal('0.00'))
+        self.assertFalse(PrepaymentTransaction.objects.filter(sale=sale).exists())
+
     def test_readiness_requires_each_order_document(self):
         self.arrival = self.arrive()
         self.assertFalse(readiness(self.arrival)['ready'])

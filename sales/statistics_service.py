@@ -60,6 +60,7 @@ class LineRow:
     margin: Decimal | None
     markup: Decimal | None
     consignment_platform_name: str = ""
+    payment_commission: Decimal = ZERO
 
     @property
     def unit_profit(self):
@@ -86,6 +87,7 @@ class SaleRow:
     units: int
     positions: int
     missing_lines: int
+    payment_commission: Decimal = ZERO
 
 
 @dataclass
@@ -101,6 +103,8 @@ class Aggregate:
     overpayment: Decimal = ZERO
     actual_revenue: Decimal = ZERO
     commission: Decimal = ZERO
+    qr_fee: Decimal = ZERO
+    payment_commission: Decimal = ZERO
     cost: Decimal | None = ZERO
     profit: Decimal | None = ZERO
     margin: Decimal | None = None
@@ -224,15 +228,15 @@ def _base_queryset(filters):
     matching_ids = _matching_sale_ids(filters)
     if matching_ids is not None:
         queryset = queryset.filter(pk__in=matching_ids)
-    return queryset.select_related("warehouse", "consignment_platform").prefetch_related(
+    return queryset.select_related("warehouse", "consignment_platform", "digital_order").prefetch_related(
         Prefetch("cd_items", queryset=SaleCDItem.objects.select_related("cd__platform", "cd__game_series")),
         Prefetch("tech_items", queryset=SaleTechItem.objects.select_related("tech__brand", "tech__product_type")),
-        Prefetch("custom_items", queryset=SaleCustomItem.objects.all()),
+        Prefetch("custom_items", queryset=SaleCustomItem.objects.order_by("pk")),
         Prefetch("consignment_items", queryset=SaleConsignmentItem.objects.select_related("cd", "tech", "platform")),
     ).order_by("completed_at", "pk")
 
 
-def _line(item, kind):
+def _line(item, kind, *, payment_commission=ZERO):
     consignment_platform_name = ""
     if kind in {"custom", "digital_product", "expense"}:
         product = None
@@ -252,7 +256,7 @@ def _line(item, kind):
         ZERO if kind == "consignment"
         else item.avito_commission_amount.quantize(CENT, rounding=ROUND_HALF_UP)
     )
-    net_revenue = revenue - commission
+    net_revenue = revenue - commission - payment_commission
     unit_cost = item.unit_cost_snapshot
     cost = (unit_cost * item.quantity).quantize(CENT, rounding=ROUND_HALF_UP) if unit_cost is not None else None
     profit = net_revenue - cost if cost is not None else None
@@ -264,6 +268,7 @@ def _line(item, kind):
         cost=cost, profit=profit,
         margin=percentage(profit, revenue), markup=percentage(profit, cost),
         consignment_platform_name=consignment_platform_name,
+        payment_commission=payment_commission,
     )
 
 
@@ -272,7 +277,16 @@ def _sale_row(sale):
     lines = [] if legacy_consignment_mirror else [_line(item, "cd") for item in sale.cd_items.all()]
     if not legacy_consignment_mirror:
         lines.extend(_line(item, "tech") for item in sale.tech_items.all())
-    lines.extend(_line(item, item.system_product_id.lower() if item.system_product_id else "custom") for item in sale.custom_items.all())
+    custom_items = list(sale.custom_items.all())
+    order = getattr(sale, "digital_order", None) if sale.sale_type == Sale.SaleType.DIGITAL else None
+    payment_commission = order.payment_commission(sale.total_amount) if order is not None else ZERO
+    line_fees = [ZERO] * len(custom_items)
+    if payment_commission and custom_items:
+        from digital_sales.services import allocate_price
+        # Округляем комиссию со всей продажи и распределяем получившиеся копейки по выручке строк.
+        line_fees = allocate_price(payment_commission, [item.line_total for item in custom_items])
+    lines.extend(_line(item, item.system_product_id.lower() if item.system_product_id else "custom",
+                       payment_commission=fee) for item, fee in zip(custom_items, line_fees, strict=True))
     lines.extend(_line(item, "consignment") for item in sale.consignment_items.all())
     if sale.sale_type == Sale.SaleType.CONSIGNMENT and not legacy_consignment_mirror and sale.consignment_platform_id:
         for line in lines:
@@ -281,9 +295,9 @@ def _sale_row(sale):
     missing = sum(line.cost is None for line in lines)
     cost = sum((line.cost for line in lines), ZERO) if not missing else None
     items_profit = sum((line.profit for line in lines), ZERO) if not missing else None
-    goods_total = sale.total_amount
+    goods_total = sale.goods_amount
     overpayment = sale.extra_cash_amount
-    actual = goods_total + overpayment
+    actual = sale.total_amount + overpayment
     commission = sum((line.commission for line in lines), ZERO)
     profit = items_profit + overpayment if items_profit is not None else None
     channel = channel_for_sale(sale)
@@ -304,6 +318,7 @@ def _sale_row(sale):
         cost=cost, items_profit=items_profit, profit=profit,
         margin=percentage(profit, actual), markup=percentage(profit, cost),
         units=sum(line.quantity for line in lines if line.kind != "expense"), positions=len(lines), missing_lines=missing,
+        payment_commission=payment_commission,
     )
 
 
@@ -317,6 +332,8 @@ def _aggregate(rows):
         overpayment=sum((row.overpayment for row in rows), ZERO),
         actual_revenue=sum((row.actual_revenue for row in rows), ZERO),
         commission=sum((row.commission for row in rows), ZERO),
+        qr_fee=sum((row.sale.qr_fee_amount for row in rows), ZERO),
+        payment_commission=sum((row.payment_commission for row in rows), ZERO),
         missing_sales=sum(row.cost is None for row in rows),
         missing_lines=sum(row.missing_lines for row in rows),
     )

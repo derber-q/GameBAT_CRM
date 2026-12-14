@@ -15,6 +15,17 @@ from .models import Product, Integration, CatalogState, SyncJob, AuditEvent, Man
 from .classification import characteristics
 from .sheet_source import SheetClient, SheetSourceError, normalized_label
 
+MAX_RETRY_ATTEMPTS = 99
+MAX_RETRY_DELAY_SECONDS = 3600
+
+
+def _retry_delay(attempts, requested_delay):
+    """Повторяет временный сбой с ограниченной экспоненциальной паузой."""
+    exponent = min(max(attempts - 1, 0), 8)
+    backoff = min(MAX_RETRY_DELAY_SECONDS, 15 * (2 ** exponent))
+    return max(int(requested_delay or 0), backoff)
+
+
 CATEGORIES = {'ps': 'PlayStation Plus', 'xbox': 'Подписки Xbox', 'code': 'Цифровые коды',
     'empty': 'Аккаунты', 'steam_topup': 'Пополнение Steam', 'game': 'Игры PlayStation',
     'xbox_game': 'Игры Xbox', 'steam_gift': 'Подарки Steam', 'cprod': 'Цифровые услуги'}
@@ -315,13 +326,10 @@ def process_one(*, client_factory=CatalogClient, sheet_client_factory=SheetClien
         job = SyncJob.objects.select_for_update().filter(active=True).first()
         if not job or job.run_after > now or job.state == 'running' and job.lease_until and job.lease_until > now:
             return False
-        if job.attempts >= 5:
-            job.state, job.active, job.error_category, job.finished_at = 'error', False, 'attempt_limit', now
-            job.save(update_fields=['state', 'active', 'error_category', 'finished_at'])
-            from .dispatch import sync_failed
-            sync_failed(job)
-            return True
-        job.state, job.owner, job.attempts = 'running', owner, job.attempts + 1
+        job.state, job.owner = 'running', owner
+        # PositiveSmallIntegerField ограничен 32767; счётчик насыщается, чтобы
+        # многодневное восстановление API не переполнило поле.
+        job.attempts = min(job.attempts + 1, MAX_RETRY_ATTEMPTS)
         job.lease_until = now + timedelta(minutes=2)
         job.last_attempt_at = now
         job.save(update_fields=['state', 'owner', 'attempts', 'lease_until', 'last_attempt_at'])
@@ -367,9 +375,12 @@ def process_one(*, client_factory=CatalogClient, sheet_client_factory=SheetClien
         with transaction.atomic():
             stored = SyncJob.objects.select_for_update().get(pk=job.pk)
             if stored.owner == owner:
-                retry = bool(delay and stored.attempts < 5)
+                # Временные сбои API повторяются без фиксированного лимита. Ошибки
+                # авторизации, схемы и конфигурации остаются терминальными.
+                retry = bool(delay and isinstance(exc, APIError))
                 stored.state, stored.active, stored.error_category = 'pending' if retry else 'error', retry, category
-                stored.run_after, stored.finished_at = timezone.now() + timedelta(seconds=delay), None if retry else timezone.now()
+                stored.run_after = timezone.now() + timedelta(seconds=_retry_delay(stored.attempts, delay)) if retry else stored.run_after
+                stored.finished_at = None if retry else timezone.now()
                 stored.save(update_fields=['state', 'active', 'error_category', 'run_after', 'finished_at'])
                 config = Integration.objects.select_for_update().get(pk=1)
                 config.error_category = category

@@ -72,6 +72,11 @@ def _supplier_cancelled(order, message, parsed):
         _issue(order, reason + '; автор пересылки не подтверждён')
     elif order.sale_id:
         _issue(order, reason + '; проверьте уже созданную продажу и возврат отдельно')
+        from .request_models import CustomerRequest
+        from .request_replacement import observe_replacement
+        request = CustomerRequest.objects.filter(digital_order=order, state='completed').first()
+        if request:
+            observe_replacement(request)
     elif order.references.count() != parsed.get('group_count', len(parsed.get('numbers', []))):
         _issue(order, reason + '; отмена части группы требует проверки')
     else:
@@ -83,6 +88,8 @@ def _supplier_cancelled(order, message, parsed):
             notice.save(update_fields=['state'])
         from .notifications import enqueue_order
         enqueue_order(order, event=f'cancelled:{order.revision}', extra=reason)
+        from .request_matching import cancel_from_supplier
+        cancel_from_supplier(order, message)
     AuditEvent.objects.create(order=order, message=message, kind='supplier_cancelled',
         detail='Отмена поставщика сохранена; финансовые движения и снимки продаж не изменены')
     return order
@@ -201,6 +208,8 @@ def _order_for(message, parsed):
 
 
 def _goods_matches(order, parsed):
+    if 'goods_total' in parsed and money(parsed['goods_total']) != order.cost:
+        return False
     count = parsed.get('group_count', 1)
     if count > 1:
         references = set(order.references.values_list('number', flat=True))
@@ -254,14 +263,14 @@ def _apply(message, parsed, *, order=None):
                 order.goods_received = True
                 order.save(update_fields=['goods_received'])
             else:
-                _issue(order, 'Готовность не совпадает с количеством/номерами группы')
+                _issue(order, 'Готовность не совпадает с количеством, номерами или суммой группы')
         if not order.goods_received:
             from .account_ingestion import accept_complete_account
             for account_message in order.messages.filter(kind='data').order_by('-pk'):
                 if accept_complete_account(account_message,order): break
     elif parsed['kind'] == 'goods':
         if order.checklist_received and not _goods_matches(order, parsed):
-            _issue(order, 'Неоднозначная группа готовности; проверьте состав')
+            _issue(order, 'Неоднозначная группа готовности; проверьте состав и сумму')
         else:
             order.goods_received = True
             order.save(update_fields=['goods_received'])

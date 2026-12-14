@@ -14,6 +14,7 @@ from django.utils import timezone
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
+from openpyxl.styles.numbers import FORMAT_NUMBER_00
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -519,7 +520,7 @@ def generate_procurement_customer_xlsx(*, price_list_id, actor, product_kind=Non
         raise ValidationError("Закупочный прайс не найден.") from exc
     workbook, sheet = _base_workbook(
         title="Закупочный прайс" + ({"cd": " · Диски", "tech": " · Техника"}.get(product_kind, "")),
-        subtitle="Укажите количество по предоплате или постоплате", columns=5,
+        subtitle="Цены в рублях. Укажите количество по предоплате или постоплате", columns=5,
     )
     metadata = []
     rows = [
@@ -546,8 +547,9 @@ def generate_procurement_customer_xlsx(*, price_list_id, actor, product_kind=Non
             )
             for column, value in enumerate(values, 1):
                 sheet.cell(excel_row, column, value)
-            sheet.cell(excel_row, 2).number_format = MONEY_FORMAT
-            sheet.cell(excel_row, 4).number_format = MONEY_FORMAT
+            # В XLS после пересохранения пользовательский формат валюты может масштабировать число.
+            for column in (2, 4):
+                sheet.cell(excel_row, column).number_format = FORMAT_NUMBER_00
             metadata.append((excel_row, item.product_kind, item.product_id, safe_text(item.article_snapshot)))
             product_rows.append(excel_row)
             if item.product.created_at and item.product.created_at <= generated_at and item.product.newness_until and generated_at < item.product.newness_until:
@@ -568,7 +570,7 @@ def generate_procurement_customer_xlsx(*, price_list_id, actor, product_kind=Non
         sheet.cell(totals + offset, 4, label)
         sheet.cell(totals + offset, 5, formula)
         if offset >= 4:
-            sheet.cell(totals + offset, 5).number_format = MONEY_FORMAT
+            sheet.cell(totals + offset, 5).number_format = FORMAT_NUMBER_00
     validation = DataValidation(type="whole", operator="greaterThanOrEqual", formula1="0", allow_blank=True)
     sheet.add_data_validation(validation)
     for row in product_rows:
@@ -819,11 +821,48 @@ class _LegacyXlsWorkbook:
         self._book.release_resources()
 
 
+class _RecoveredXlsSheet(_LegacyXlsSheet):
+    def __init__(self, sheet):
+        self._rows = sheet.to_python(skip_empty_area=False)
+        self.max_row = len(self._rows)
+        self.max_column = max(map(len, self._rows), default=0)
+
+    def cell(self, row, column):
+        if 1 <= row <= self.max_row and 1 <= column <= len(self._rows[row - 1]):
+            value = self._rows[row - 1][column - 1]
+            return SimpleNamespace(value=None if value == "" else value)
+        return SimpleNamespace(value=None)
+
+
+class _RecoveredXlsWorkbook:
+    def __init__(self, book):
+        self._book = book
+        self.sheetnames = book.sheet_names
+
+    def __getitem__(self, name):
+        if name not in self.sheetnames:
+            raise KeyError(name)
+        return _RecoveredXlsSheet(self._book.get_sheet_by_name(name))
+
+    def close(self):
+        self._book.close()
+
+
 def load_legacy_xls(upload):
     """Читает XLS через xlrd в интерфейс, совместимый с используемыми импортёрами."""
     import xlrd
 
-    return _LegacyXlsWorkbook(xlrd.open_workbook(file_contents=upload.read()))
+    contents = upload.read()
+    try:
+        return _LegacyXlsWorkbook(xlrd.open_workbook(file_contents=contents))
+    except UnicodeDecodeError as exc:
+        if exc.encoding != "utf-16-le" or not contents.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
+            raise
+        from python_calamine import CalamineWorkbook
+
+        # xlrd декодирует части BIFF-строки по отдельности. Разрыв эмодзи
+        # в таблице строк не должен блокировать чтение чисел и технических листов.
+        return _RecoveredXlsWorkbook(CalamineWorkbook.from_filelike(BytesIO(contents)))
 
 
 def _load_uploaded_workbook(upload, expected_type, *, allow_xls=False):
@@ -1106,7 +1145,12 @@ def import_procurement_order_xlsx(upload, *, product_kind=None, allow_empty=Fals
             item = items.get(key)
             if item is None:
                 raise ValidationError(f"Строка {excel_row}: товар отсутствует в сохранённом прайсе.")
-            if (sheet.cell(excel_row, 1).value not in (safe_text(item.product_name_snapshot), safe_text('🌟 ' + item.product_name_snapshot))
+            names = (safe_text(item.product_name_snapshot), safe_text('🌟 ' + item.product_name_snapshot))
+            if isinstance(workbook, _RecoveredXlsWorkbook):
+                # Calamine помечает обе половины разорванного эмодзи. Допускаем
+                # замену только декоративного префикса, сохраняя проверку имени и артикула.
+                names += (safe_text('�� ' + item.product_name_snapshot),)
+            if (sheet.cell(excel_row, 1).value not in names
                     or str(_article or "") != safe_text(item.article_snapshot)):
                 raise ValidationError(f"Строка {excel_row}: товар не соответствует сохранённому прайсу. Заполняйте только количество.")
             if scope and kind != scope:

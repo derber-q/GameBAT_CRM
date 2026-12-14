@@ -4,7 +4,7 @@
 
 Справочник исходников и метаданных схемы, без рабочих записей/ключей. Перегенерация: `.venv/Scripts/python.exe scripts/build_technical_reference.py`.
 
-## HTML-шаблоны (217)
+## HTML-шаблоны (218)
 
 ### `resource_storefront/templates/resource_storefront/_card.html`
 
@@ -372,7 +372,7 @@
 
 Части: `digital_sales/_pagination.html`, `sales/_sale_label_button.html`.
 
-Именованные действия: `digital_sales:action`, `digital_sales:api_order`, `digital_sales:buyer_create`, `digital_sales:dashboard`, `digital_sales:reveal`.
+Именованные действия: `digital_sales:action`, `digital_sales:api_order`, `digital_sales:buyer_create`, `digital_sales:dashboard`, `digital_sales:reveal`, `sales:detail`.
 
 ### `templates/digital_sales/reveal.html`
 
@@ -400,7 +400,7 @@
 
 ### `templates/integrations/_product_block.html`
 
-Именованные действия: `integrations:photo_add`, `integrations:photo_delete`, `integrations:photo_move`, `integrations:product_save`.
+Именованные действия: `integrations:photo_add`, `integrations:photo_delete`, `integrations:photo_image`, `integrations:photo_move`, `integrations:product_save`.
 
 ### `templates/integrations/_required_actions.html`
 
@@ -470,6 +470,8 @@
 
 Части: `nomenclature/_field.html`.
 
+### `templates/nomenclature/_publication_badges.html`
+
 ### `templates/nomenclature/_warehouse_fields.html`
 
 ### `templates/nomenclature/barcode_print.html`
@@ -494,7 +496,7 @@
 
 Базовый шаблон: `base.html`.
 
-Части: `catalog/_product_filters.html`.
+Части: `catalog/_product_filters.html`, `nomenclature/_publication_badges.html`.
 
 Именованные действия: `nomenclature:bulk_delete`, `nomenclature:cd_detail`, `nomenclature:create`, `nomenclature:product_title_image`, `nomenclature:tech_detail`.
 
@@ -842,7 +844,7 @@
 
 Части: `sales/_market_attention.html`.
 
-Именованные действия: `sales:market_action`, `sales:market_print`.
+Именованные действия: `sales:market_action`, `sales:market_print`, `yandex_market:order`.
 
 ### `templates/sales/_notification_assets.html`
 
@@ -1176,7 +1178,7 @@
 
 ### `yandex_market/templates/yandex_market/object_list_widget.html`
 
-## JavaScript и CSS (106)
+## JavaScript и CSS (108)
 
 ### `browser_extensions/avito_check/background.js`
 
@@ -1285,6 +1287,10 @@ ReSOURCE: Оформление адаптивной навигации и моб
 ### `static/css/nomenclature-bulk-delete.css`
 
 ReSOURCE: Оформление Выбор и подтверждение массового удаления карточек; связи/историю проверяет backend.. Стили не заменяют серверные учётные проверки.
+
+### `static/css/nomenclature-publications.css`
+
+Компактная индикация публикаций по последним снимкам площадок в CRM.
 
 ### `static/css/order-trips.css`
 
@@ -1512,6 +1518,8 @@ ReSOURCE: Постановка и опрос задачи тихой печат�
 
 ReSOURCE: Сборка заказа Яндекса сканами через общий scanner; готовность возможна только после полного состава и печати.
 
+### `static/js/sale-partner-credit.js`
+
 ### `static/js/sales-channels.js`
 
 ReSOURCE: Согласование типа продажи и доступного типа цены; оптовая цена предназначена оптовому сценарию.
@@ -1570,7 +1578,7 @@ ReSOURCE: Клиентское предупреждение о наценке; �
 
 ### `static/js/worker-monitoring.js`
 
-Локальный статус и отдельный звуковой канал. GET не запускает обработчики.
+Визуальный статус. GET не запускает обработчики.
 
 ### `static/js/yandex-drafts.js`
 
@@ -1596,7 +1604,7 @@ ReSOURCE: Каталог, корзина и оформление оптовой/
 
 ReSOURCE: Оформление дизайн-токенов витрин. Стили не заменяют серверные учётные проверки.
 
-## Тесты Python/CJS и браузерные проверки (321)
+## Тесты Python/CJS и браузерные проверки (325)
 
 ### `GameBAT_CRM/test_guard.py`
 
@@ -1662,6 +1670,10 @@ Python/C-кода. Отдельная инфраструктурная сеть 
 Порядок прайса в таблицах CRM и сохранность строк при группировке.
 
 ### `catalog/test_product_removal.py`
+
+### `catalog/test_publication_badges.py`
+
+Публикации определяются удалённым статусом, независимо от остатков и подсветки.
 
 ### `catalog/test_supplier_newness.py`
 
@@ -1868,6 +1880,8 @@ ZIP проверяется и публикуется явно; файловые 
 
 Смена диапазонов сохраняет строки, наценки, ссылки покупателей и защищает старые вкладки.
 
+### `digital_prices/test_sync_retry.py`
+
 ### `digital_prices/test_v2_mapping.py`
 
 Переход сохраняет PK/наценки и не связывает по похожему имени.
@@ -1993,6 +2007,10 @@ ZIP проверяется и публикуется явно; файловые 
 Исторические минимумы переходят в РФ без изменения сумм, дат и авторов.
 
 ### `integrations/test_required_actions.py`
+
+### `integrations/test_telegram_alert_grace.py`
+
+Тихое восстановление Telegram не скрывает длительный обрыв и поломку процесса.
 
 ### `integrations/test_worker_health.py`
 
@@ -2579,6 +2597,10 @@ MV3 Chromium с подменённым Avito: форма, связь прода�
 
 Шаблоны поставщиков проверяются на искусственных товарах без настоящего Telegram.
 
+### `telegram_bots/test_transport_recovery.py`
+
+Разрывы Telegram воспроизводятся фиктивным HTTP; отправки не повторяются.
+
 ### `telegram_bots/test_worker.py`
 
 Polling и конкуренция на отдельной тестовой БД, без настоящего Telegram.
@@ -2647,7 +2669,7 @@ PDF готовится отдельно от печати и хранится д
 
 Проверки на изолированной БД и подменённом API; рабочие ключи не используются.
 
-## Миграции (226)
+## Миграции (230)
 
 ### `accounts/migrations/0001_initial.py`
 
@@ -3062,6 +3084,14 @@ PDF готовится отдельно от печати и хранится д
 ### `digital_sales/migrations/0014_manual_request_drafts.py`
 
 Зависимости: `[('digital_sales', '0013_retail_final_price'), ('sales', '0041_avitobrowserorder_items'), ('telegram_bots', '0003_digital_price_catalog')]`.
+
+### `digital_sales/migrations/0015_supplier_order_replacement.py`
+
+Зависимости: `[('digital_sales', '0014_manual_request_drafts')]`.
+
+### `digital_sales/migrations/0016_replacement_purchase_movement.py`
+
+Зависимости: `[('digital_sales', '0015_supplier_order_replacement')]`.
 
 ### `digital_shop/migrations/0001_initial.py`
 
@@ -3498,6 +3528,14 @@ PDF готовится отдельно от печати и хранится д
 ### `sales/migrations/0041_avitobrowserorder_items.py`
 
 Зависимости: `[('sales', '0040_sale_label_print_job')]`.
+
+### `sales/migrations/0042_retail_qr_payments.py`
+
+Зависимости: `[('partners', '0005_partner_telegram'), ('resource_storefront', '0006_wholesalecontact_partner'), ('sales', '0041_avitobrowserorder_items'), ('warehouse', '0006_warehouse_revision'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
+
+### `sales/migrations/0043_market_refund_notifications.py`
+
+Зависимости: `[('sales', '0042_retail_qr_payments'), ('yandex_market', '0009_disk_media_storage'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
 
 ### `supplies/migrations/0001_initial.py`
 

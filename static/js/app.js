@@ -211,6 +211,13 @@
       if (onSelect) onSelect(result, metadata);
       close();
     };
+    const showScanStatus = message => {
+      const status = document.createElement('p');
+      status.className = 'error-text';
+      status.setAttribute('role', 'status');
+      status.textContent = message;
+      suggestions.append(status);
+    };
     const loadSuggestions = async (query, scanned = false) => {
       try {
         const selectedWarehouse = warehouseInput ? warehouseInput.value : warehouseId;
@@ -228,12 +235,17 @@
             (value) => String(value || "").trim() === query,
           ),
         );
+        if (scanned && exactBarcodeMatches.length <= 1) {
+          void window.GameBAT.playBarcodeFeedback?.(exactBarcodeMatches.length === 1);
+        }
         if (exactBarcodeMatches.length === 1) {
           selectResult(exactBarcodeMatches[0], { exactBarcode: true });
           return;
         }
-        if (scanned) void window.GameBAT.playBarcodeFeedback?.(false);
         suggestions.replaceChildren();
+        if (scanned) showScanStatus(exactBarcodeMatches.length > 1
+          ? 'Найдено несколько товаров с этим штрихкодом.'
+          : 'Точное совпадение штрихкода не найдено.');
         payload.results.forEach((result) => {
           const option = document.createElement("button");
           option.type = "button";
@@ -253,11 +265,14 @@
           option.addEventListener("click", () => selectResult(result, { exactBarcode: false }));
           suggestions.append(option);
         });
-        if (payload.results.length > 0) open();
+        if (scanned || payload.results.length > 0) open();
         else close();
       } catch (_) {
-        if (scanned && input.value.trim() === query) void window.GameBAT.playBarcodeFeedback?.(false);
-        close();
+        if (scanned && input.value.trim() === query) {
+          suggestions.replaceChildren();
+          showScanStatus('Поиск по штрихкоду недоступен.');
+          open();
+        } else close();
       }
     };
     input.addEventListener("input", () => {
@@ -400,24 +415,23 @@
     const searchInput = globalBarcodeSearchForm.querySelector("[data-global-barcode-search-input]");
     if (searchInput) {
       let searchScanSequence = 0;
-      registerGlobalBarcodeHandler(async (barcode) => {
+      registerGlobalBarcodeHandler(async barcode => {
         const sequence = ++searchScanSequence;
         searchInput.value = barcode;
         try {
           const url = new URL(globalBarcodeSearchForm.dataset.barcodeLookupUrl, window.location.href);
           url.searchParams.set('barcode', barcode);
           const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}});
-          if (!response.ok) throw new Error('Поиск недоступен');
-          const result = await response.json();
-          if (typeof result.found !== 'boolean') throw new Error('Некорректный ответ поиска');
-          if (sequence !== searchScanSequence) return;
-          // Даём короткому звуку завершиться до перехода на результаты поиска.
-          await window.GameBAT.playBarcodeFeedback?.(result.found);
+          if (response.ok && sequence === searchScanSequence) {
+            const result = await response.json();
+            if (sequence === searchScanSequence && typeof result.found === 'boolean') {
+              await window.GameBAT.playBarcodeFeedback?.(result.found);
+            }
+          }
         } catch (_) {
-          if (sequence === searchScanSequence) await window.GameBAT.playBarcodeFeedback?.(false);
+          // При сбое всё равно открываем обычный поиск с введённым штрихкодом.
         }
-        if (sequence !== searchScanSequence) return;
-        globalBarcodeSearchForm.requestSubmit();
+        if (sequence === searchScanSequence) globalBarcodeSearchForm.requestSubmit();
       });
     }
   }

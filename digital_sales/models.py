@@ -4,6 +4,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
+from sales.qr_payments import qr_payment_commission
 
 RETAIL_LABEL = 'Розничный покупатель'
 
@@ -70,6 +71,7 @@ class DigitalOrder(models.Model):
         SALE = 'sale', 'Продажа создана'
         COMPLETED = 'completed', 'Продажа завершена'
         CANCELLED = 'cancelled', 'Продажа отменена'
+        REPLACEMENT = 'replacement', 'Замена по оформленной продаже'
 
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='orders')
     buyer = models.ForeignKey(Buyer, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Покупатель')
@@ -121,13 +123,33 @@ class DigitalOrder(models.Model):
         return RETAIL_LABEL if self.is_retail else self.buyer.name if self.buyer_id else 'Не выбран'
 
     @property
+    def sale_order(self):
+        if self.state == self.State.REPLACEMENT:
+            movement = getattr(getattr(self, 'purchase', None), 'replacement_movement', None)
+            if movement:
+                return movement.sale.digital_order
+            request = getattr(self, 'replacement_request', None)
+            if request and request.digital_order_id:
+                return request.digital_order
+        return self
+
+    @property
     def cost_label(self):
         """Уведомление о начале работы без состава не означает бесплатную закупку."""
         return f'{self.cost} ₽' if self.items else 'не указана'
 
+    def payment_commission(self, amount):
+        return qr_payment_commission(amount, 'qr_sbp') if self.is_retail else Decimal('0.00')
+
+    @property
+    def profit(self):
+        if self.price is None or not self.items:
+            return None
+        return self.price - self.cost - self.payment_commission(self.price)
+
     @property
     def processing_stopped(self):
-        return bool(self.ignored_at or self.state == self.State.CANCELLED)
+        return bool(self.ignored_at or self.state in (self.State.CANCELLED, self.State.REPLACEMENT))
 
 
 class OrderReference(models.Model):
@@ -144,8 +166,12 @@ class BalanceMovement(models.Model):
     buyer = models.ForeignKey(Buyer, null=True, blank=True, on_delete=models.PROTECT, related_name='movements')
     supplier = models.ForeignKey(Supplier, null=True, blank=True, on_delete=models.PROTECT, related_name='movements')
     sale = models.ForeignKey('sales.Sale', null=True, blank=True, on_delete=models.PROTECT, related_name='digital_movements')
+    replacement_purchase = models.OneToOneField('SupplierPurchase', null=True, blank=True,
+        on_delete=models.PROTECT, related_name='replacement_movement')
     delta = models.DecimalField(max_digits=20, decimal_places=2)
-    kind = models.CharField(max_length=16, choices=[('opening', 'Начальный остаток'), ('topup', 'Пополнение'), ('sale', 'Списание за продажу'), ('reversal', 'Сторно'), ('adjustment', 'Корректировка')])
+    kind = models.CharField(max_length=16, choices=[('opening', 'Начальный остаток'), ('topup', 'Пополнение'),
+        ('sale', 'Списание за продажу'), ('replacement', 'Списание за закупку по замене'),
+        ('reversal', 'Сторно'), ('adjustment', 'Корректировка')])
     operation_key = models.UUIDField(default=uuid.uuid4, unique=True)
     reversal_of = models.OneToOneField('self', null=True, blank=True, on_delete=models.PROTECT, related_name='reversal')
     reason = models.CharField(max_length=500)
@@ -159,6 +185,10 @@ class BalanceMovement(models.Model):
             models.CheckConstraint(condition=~Q(delta=0), name='digital_movement_nonzero'),
             models.UniqueConstraint(fields=['sale', 'buyer'], condition=Q(kind='sale'), name='digital_buyer_sale_once'),
             models.UniqueConstraint(fields=['sale', 'supplier'], condition=Q(kind='sale'), name='digital_supplier_sale_once'),
+            models.CheckConstraint(condition=(
+                Q(kind='replacement', replacement_purchase__isnull=False, supplier__isnull=False, sale__isnull=False, delta__lt=0)
+                | (~Q(kind='replacement') & Q(replacement_purchase__isnull=True))
+            ), name='digital_replacement_movement_valid'),
         ]
 
     def save(self, *args, **kwargs):

@@ -76,6 +76,11 @@ def enqueue(kind,key,chat_id,*,request=None,access=None,buyer_id=None,payload=No
         'encrypted_payload':encrypt(payload) if payload is not None else ''})[0]
 
 
+def enqueue_customer_cancellation(request):
+    return enqueue('customer_cancel', f'request:{request.pk}:cancelled', request.chat_id,
+                   request=request, buyer_id=request.buyer_id, payload={'text': f'Заказ №{request.number} отменён.'})
+
+
 def ensure_staff():
     """Те же числовые привязки CRM; новые коды авторизации не требуются."""
     for access in StaffBotAccess.objects.filter(allowed=True,revoked_at__isnull=True,telegram_user_id__isnull=False):
@@ -115,21 +120,37 @@ def compact_menu_label(request,references,status):
     if len(references)>1: supplier+=f'+{len(references)-1}'
     icon={'Новая':'🆕','Ожидается цена':'💵','Отправляется':'📤','Ожидается ответ PanYan':'📨','Изменена покупателем':'✏️',
         'Отправка требует проверки':'⚠️','В очереди':'🕓','В работе':'⏳','Выполнен':'✅',
-        'Отменён':'❌','Отменена':'❌','Остановлен':'⏸','Отмена требует проверки':'⚠️'}.get(status,'⏳')
+        'Отменён':'❌','Отменена':'❌','Остановлен':'⏸','Отмена требует проверки':'⚠️',
+        'Требуется проверка замены':'⚠️'}.get(status,'⏳')
     while name and len(f'{own} {name} {supplier} {icon}'.encode('utf-16-le'))//2>32:
         name=name[:-1]
     return ' '.join(part for part in (own,name,supplier,icon) if part)
 
 
 def menu_payload():
-    requests=CustomerRequest.objects.exclude(state__in=['completed','cancelled']).select_related('digital_order').prefetch_related('digital_order__references').order_by('-pk')[:20]
+    requests=CustomerRequest.objects.select_related('digital_order', 'replacement_order').prefetch_related(
+        'digital_order__references', 'replacement_order__references')
+    active=requests.exclude(state__in=['completed','cancelled']).order_by('-pk')[:20]
+    from .request_replacement import requests_with_alternatives
+    current=config()
+    extra=requests.none()
+    if current:
+        conflicts=requests_with_alternatives(current.supplier).filter(state__in=['completed','cancelled'])
+        pending_replacement=Q(state='completed', replacement_order__isnull=False) & ~Q(result_status='delivered')
+        extra=requests.filter(Q(pk__in=conflicts.values('pk')) | pending_replacement).order_by('-pk')[:5]
     rows=[]; descriptions=[]
-    for request in requests:
-        references=list(request.digital_order.references.all()) if request.digital_order_id else []
+    for request in [*active, *extra]:
+        order=request.replacement_order or request.digital_order
+        references=list(order.references.all()) if order else []
         numbers=', '.join('#'+ref.number for ref in references[:3])
         if len(references)>3: numbers+=f' и ещё {len(references)-3}'
         supplier='PanYan '+numbers if numbers else 'PanYan: номер ожидается'
         status=supplier_status(request)
+        if supplier_alternatives(request):
+            supplier += ' · есть другой номер'
+            status='Требуется проверка замены'
+        elif request.replacement_order_id:
+            status='Замена ожидает выдачи'
         label=compact_menu_label(request,references,status)
         rows.append([button(request,label,'open')])
         # Полная строка в тексте остаётся видимой, когда Telegram обрезает длинную кнопку на телефоне.
@@ -139,12 +160,14 @@ def menu_payload():
 
 
 def can_create_sale(request):
+    from .request_replacement import alternatives
     order=request.digital_order
     return bool(request.state not in ('cancelled','changed') and order and not order.sale_id
         and order.state==DigitalOrder.State.READY and order.goods_received and order.checklist_received
         and not order.review_reason and not order.processing_stopped
         and order.buyer_id==request.buyer_id and order.is_retail==request.is_retail
         and request.result_status=='ready' and request.encrypted_result
+        and not alternatives(request).exists()
         and order.messages.filter(kind__in=['goods','data']).filter(
             Q(parsed__unverified_forward=False)|Q(parsed__unverified_forward__isnull=True)).exists())
 
@@ -190,6 +213,7 @@ def await_staff_completion(request,session):
 
 
 def notify_staff(request,*,only=None):
+    show_result=request.encrypted_result and not supplier_alternatives(request)
     sessions=CustomerRequestStaff.objects.filter(active=True).select_related('access')
     if only is not None: sessions=sessions.filter(pk=only.pk)
     for session in sessions:
@@ -206,7 +230,7 @@ def notify_staff(request,*,only=None):
         enqueue('staff_header',base+':header',session.private_chat_id,request=request,access=access)
         enqueue('staff_order',base+f':order:{request.revision}',session.private_chat_id,request=request,access=access)
         if request.digital_order_id:
-            if request.encrypted_result:
+            if show_result:
                 from digital_shop.public import result_payload
                 result=decrypt(request.encrypted_result)
                 for part,text in enumerate(result['parts']):
@@ -221,7 +245,7 @@ def open_request(request,session,update_id):
     """Явное открытие всегда показывает оригинал, даже если прежняя карточка далеко в истории."""
     payloads=[header(request),order_card(request)]
     if request.digital_order_id:
-        if request.encrypted_result:
+        if request.encrypted_result and not supplier_alternatives(request):
             from digital_shop.public import result_payload
             payloads.extend(result_payload(text) for text in decrypt(request.encrypted_result)['parts'])
         payloads.append(controls(request))
@@ -268,6 +292,11 @@ def show_original(request,session,update_id):
         payload={'text':f'Заказ №{request.number} · {request.buyer_name[:60]}\n\n'+decrypt(request.encrypted_text)['text']})
 
 
+def supplier_alternatives(request):
+    from .request_replacement import alternatives
+    return list(alternatives(request)[:5])
+
+
 @sensitive_variables()
 def order_card(request):
     body=decrypt(request.encrypted_text)['text']
@@ -280,8 +309,11 @@ def order_card(request):
         text+='\n\nОжидается конечная цена. Её может указать автор в розничном чате или сотрудник кнопкой ниже.'
         rows=[[button(request,'Отменить','cancel')]]
     elif request.state=='cancelled':
-        text+=('\n\nОбработка ошибочной заявки прекращена. История отправки поставщику сохранена.'
-            if request.sent_at or request.supplier_message_id else '\n\nЗаявка отменена. Поставщику не отправлена.')
+        if request.digital_order_id and request.digital_order.state == DigitalOrder.State.CANCELLED:
+            text += '\n\nЗаказ отменён поставщиком.'
+        else:
+            text+=('\n\nОбработка ошибочной заявки прекращена. История отправки поставщику сохранена.'
+                if request.sent_at or request.supplier_message_id else '\n\nЗаявка отменена. Поставщику не отправлена.')
     elif request.state=='sending': text+='\n\nЗаказ принят и отправляется поставщику.'
     elif request.state=='send_uncertain': text+='\n\nОтправка требует проверки; повторная заявка автоматически не отправляется.'
     elif request.state=='sent': text+='\n\nЗаказ отправлен. Ожидается ответ поставщика.'
@@ -291,18 +323,39 @@ def order_card(request):
     if request.state=='changed': rows.append([button(request,'Изменения проверены','ack_change')])
     if can_price_before_send(request):
         rows.insert(0,[button(request,'Изменить цену' if request.final_price is not None else 'Указать цену','price')])
+    if request.replacement_order_id:
+        refs=', '.join('#'+ref.number for ref in request.replacement_order.references.all())
+        text+=f'\n\nИсправленная выдача поставщика: {refs}. Продажа сохранена.'
+    options=supplier_alternatives(request)
+    if options:
+        refs=', '.join(f'#{ref.number} (CRM №{order.pk})'
+            for order in options for ref in order.references.all())
+        text+=f'\n\nПо этой заявке поставщик прислал другой номер: {refs}.'
+        if request.digital_order.sale_id:
+            text+=' Проверьте отмену первой выдачи и данные замены.'
+            if request.state == 'completed' and len(options) == 1 and options[0].state == DigitalOrder.State.READY:
+                rows.append([button(request,'Отправить исправленные данные','replace',options[0].pk)])
+        else:
+            text+=' Оформление приостановлено до подтверждения отмены первого номера.'
     return {'text':text,'reply_markup':{'inline_keyboard':rows}}
 
 
 def controls(request):
     order=request.digital_order
     if order is None: return order_card(request)
+    if request.state == 'cancelled':
+        return {'text': f'Заказ №{request.number} отменён.', 'reply_markup': {'inline_keyboard': []}}
     if order.sale_id:
         status={'delivered':'Данные отправлены заказчику.',
             'delivery_uncertain':'Результат отправки неизвестен. Проверьте чат покупателя перед повторной выдачей.',
             'delivery_error':'Выдача не доставлена. Проверьте доступ бота к чату покупателя.',
             'delivery_review':'Выдача остановлена: изменились привязка чата или состояние продажи.'}.get(request.result_status,'Выдача поставлена в очередь.')
-        return {'text':f'Заказ №{request.number}\nПродажа создана. {status}',
+        sale_text = 'Продажа создана.'
+        if order.sale.is_cancelled:
+            sale_text = 'Продажа отменена.'
+        elif order.sale.is_completed:
+            sale_text = f'Продажа {order.sale.visible_id} завершена и оплачена.'
+        return {'text':f'Заказ №{request.number}\n{sale_text} {status}',
             'reply_markup':{'inline_keyboard':[]}}
     automatic=' · автоматическая, проверьте' if order.price_source=='auto' else ' · указана вручную' if order.price is not None else ''
     text=f'Заказ №{request.number}\nПокупатель: {request.buyer_name}\nЦена: {order.price if order.price is not None else "не определена"} ₽{automatic}'
@@ -336,8 +389,7 @@ def cancel_request(request_id,revision,actor):
         prompt.active=False; prompt.save(update_fields=['active'])
     for row in request.deliveries.filter(kind='supplier_order',state='queued'):
         row.state='revoked'; row.save(update_fields=['state'])
-    enqueue('customer_cancel',f'request:{request.pk}:cancelled',request.chat_id,request=request,buyer_id=request.buyer_id,
-        payload={'text':f'Заказ №{request.number} отменён.'})
+    enqueue_customer_cancellation(request)
     AuditEvent.objects.create(actor=actor,kind='customer_request_cancelled',detail=f'request={request.pk}')
     notify_staff(request)
     return request
@@ -415,17 +467,26 @@ def queue_release(request,sale):
     request.state='completed'; request.result_status='ready'; request.revision+=1
     request.save(update_fields=['encrypted_result','state','result_status','revision','updated_at'])
     close_sale_cards(request)
-    from digital_shop.public import result_payload
-    for part,text in enumerate(result['parts']):
-        enqueue('customer_result',f'request:{request.pk}:customer_result:{part}',request.chat_id,
-            request=request,buyer_id=request.buyer_id,payload={**result_payload(text),
-                'reply_parameters':{'message_id':request.original_message_id,'allow_sending_without_reply':True}},part=part)
+    enqueue_result(request, result)
     if request.is_retail:
         from .customer_receipts import receipt_parts
         for part,text in enumerate(receipt_parts(sale=sale,balance=None,at=timezone.now(),customer_number=request.number)):
             enqueue('customer_receipt',f'request:{request.pk}:receipt:{part}',request.chat_id,request=request,
                 payload={'text':text,'reply_parameters':{'message_id':request.original_message_id,'allow_sending_without_reply':True}},part=part)
     notify_staff(request)
+
+
+@sensitive_variables()
+def enqueue_result(request, result, *, replacement_id=None):
+    from digital_shop.public import result_payload
+    key = f'replacement:{replacement_id}' if replacement_id else 'customer_result'
+    for part,text in enumerate(result['parts']):
+        if replacement_id:
+            heading, separator, body = text.partition('\n')
+            text = f'{heading} · Исправленные данные{separator}{body}'
+        enqueue('customer_result',f'request:{request.pk}:{key}:{part}',request.chat_id,
+            request=request,buyer_id=request.buyer_id,payload={**result_payload(text),
+                'reply_parameters':{'message_id':request.original_message_id,'allow_sending_without_reply':True}},part=part)
 
 
 def completed_source(order,sale):

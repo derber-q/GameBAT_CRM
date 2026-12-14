@@ -8,7 +8,7 @@ from catalog.nomenclature_grouping import nomenclature_product_groups
 from catalog.supplier_exclusions import exclusion_keys
 from price.models import ProcurementPriceList
 from warehouse.models import CDWarehouseStock, TechWarehouseStock
-from .arrival_models import TripArrival, TripCostRow
+from .arrival_models import TripArrival
 from .models import CustomerProcurementOrder, CustomerProcurementOrderItem, SupplierOrderBatch
 from .stock_pricing import prepare_stock_supplier_choices, resolve_stock_choice
 
@@ -140,33 +140,20 @@ def stock_order_items(price_list):
     return prepare_stock_supplier_choices(allowed, price_list)
 
 
-def previous_trip_stock_quantities(target_trip=None):
-    """До прибытия — текущий план на склад; после — состав действующего прибытия."""
-    trips = SupplierOrderBatch.objects.trips()
-    if target_trip is not None:
-        trips = trips.filter(Q(created_at__lt=target_trip.created_at) |
-            Q(created_at=target_trip.created_at, pk__lt=target_trip.pk))
-    trip = trips.first()
-    if trip is None:
-        return None, {}
-    arrival = TripArrival.current.filter(trip=trip, arrived_at__isnull=False).first()
-    if arrival is not None:
-        # Исходный заказ намеренно сохраняет план. Недопоставка и уменьшения
-        # связанных приходов учитываются в actual_quantity, включая честный ноль.
-        rows = TripCostRow.objects.filter(
-            arrival=arrival, order__purpose=CustomerProcurementOrder.Purpose.STOCK,
-        ).values('product_kind', 'cd_id', 'tech_id').annotate(total=Sum('actual_quantity'))
-    else:
-        rows = CustomerProcurementOrderItem.objects.filter(
-            order__trip=trip, order__purpose=CustomerProcurementOrder.Purpose.STOCK,
-        ).values('product_kind', 'cd_id', 'tech_id').annotate(
-            total=Sum('prepayment_quantity') + Sum('postpayment_quantity'),
-        )
-    return trip, {(row['product_kind'], row[f"{row['product_kind']}_id"]): row['total'] for row in rows}
+def in_transit_stock_quantities():
+    """Суммирует действующий план складских заказов по всем рейсам без подтверждённого прибытия."""
+    arrived_trip_ids = TripArrival.current.filter(arrived_at__isnull=False).values('trip_id')
+    in_transit_trips = SupplierOrderBatch.objects.trips().exclude(pk__in=arrived_trip_ids)
+    rows = CustomerProcurementOrderItem.objects.filter(
+        order__trip__in=in_transit_trips,
+        order__purpose=CustomerProcurementOrder.Purpose.STOCK,
+    ).values('product_kind', 'cd_id', 'tech_id').annotate(
+        total=Sum('prepayment_quantity') + Sum('postpayment_quantity'),
+    )
+    return {(row['product_kind'], row[f"{row['product_kind']}_id"]): row['total'] for row in rows}
 
 
-def stock_order_groups(items, form, *, previous_trip_quantities=None):
-    previous_trip_quantities = previous_trip_quantities or {}
+def stock_order_groups(items, form, *, in_transit_quantities):
     totals = {}
     for kind, model in (("cd", CDWarehouseStock), ("tech", TechWarehouseStock)):
         ids = [item.product_id for item in items if item.product_kind == kind]
@@ -178,7 +165,7 @@ def stock_order_groups(items, form, *, previous_trip_quantities=None):
     )
     return [{"name": name, "rows": [{
         "item": item, "stock": totals.get((item.product_kind, item.product_id), 0),
-        "previous_trip_quantity": previous_trip_quantities.get((item.product_kind, item.product_id), 0),
+        "in_transit_quantity": in_transit_quantities.get((item.product_kind, item.product_id), 0),
         "current_cost": item.product.cost, "quantity": form[f"quantity_{item.pk}"],
         'supplier': form[f'stock_supplier_{item.pk}'], 'manual_toggle': form[f'stock_manual_{item.pk}'],
         'manual_price': form[f'stock_price_{item.pk}'], 'pricing_initial': form[f'stock_initial_{item.pk}'],

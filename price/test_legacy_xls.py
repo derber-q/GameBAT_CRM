@@ -1,5 +1,6 @@
 """Проверка типов ячеек настоящего BIFF8-файла без тестового Excel-писателя."""
 from pathlib import Path
+from unittest.mock import patch
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
@@ -31,3 +32,16 @@ class LegacyXlsReaderTests(TestCase):
         from consignment.reports import import_report
         with self.assertRaises(ValidationError):
             import_report(upload=self.upload(), platform_id=1, actor=None)
+
+    def test_utf16_error_uses_fallback_without_losing_cell_types(self):
+        broken_string = UnicodeDecodeError("utf-16-le", b"\x3c\xd8", 0, 2, "unexpected end of data")
+        with patch("xlrd.open_workbook", side_effect=broken_string):
+            book = load_legacy_xls(self.upload())
+        try:
+            sheet = book["Example"]
+            self.assertEqual(sheet.cell(1, 1).value, "001234")
+            self.assertEqual(_quantity(sheet.cell(1, 2).value, excel_row=1), 10)
+            self.assertIs(sheet.cell(1, 3).value, True)
+            self.assertIsNone(sheet.cell(2, 1).value)
+        finally:
+            book.close()

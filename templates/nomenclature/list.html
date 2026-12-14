@@ -6,6 +6,7 @@
     <link rel="stylesheet" href="{% static 'css/nomenclature-bulk-delete.css' %}?v=20261031-1">
     <script src="{% static 'js/nomenclature-bulk-delete.js' %}?v=20261031-1" defer></script>
   {% endif %}
+  <link rel="stylesheet" href="{% static 'css/nomenclature-publications.css' %}?v=20261208-1">
 {% endblock %}
 {% block content %}
 <div class="page-heading">
@@ -66,14 +67,15 @@
     </button>
     <div id="nomenclature-tech-{{ brand_group.brand.pk }}-{{ product_type.pk }}" class="collapsible-content table-scroll">
       <table class="nomenclature-table">
-        <colgroup>{% if can_bulk_delete %}<col class="nomenclature-col-select" data-bulk-column hidden>{% endif %}<col class="nomenclature-col-id"><col class="nomenclature-col-sku"><col class="nomenclature-col-name"><col class="nomenclature-col-meta"><col class="nomenclature-col-action"></colgroup>
-        <thead><tr>{% if can_bulk_delete %}<th class="bulk-delete-cell" data-bulk-cell hidden>{% if can_delete_tech %}<label class="bulk-delete-check"><input type="checkbox" data-bulk-group aria-label="Выбрать все товары группы {{ brand_group.brand.name }} · {{ product_type.name }}" autocomplete="off"></label>{% endif %}</th>{% endif %}<th>ID</th><th>Артикул</th><th>Название</th><th>Бренд</th><th></th></tr></thead>
+        <colgroup>{% if can_bulk_delete %}<col class="nomenclature-col-select" data-bulk-column hidden>{% endif %}<col class="nomenclature-col-id"><col class="nomenclature-col-sku"><col class="nomenclature-col-publications"><col class="nomenclature-col-name"><col class="nomenclature-col-meta"><col class="nomenclature-col-action"></colgroup>
+        <thead><tr>{% if can_bulk_delete %}<th class="bulk-delete-cell" data-bulk-cell hidden>{% if can_delete_tech %}<label class="bulk-delete-check"><input type="checkbox" data-bulk-group aria-label="Выбрать все товары группы {{ brand_group.brand.name }} · {{ product_type.name }}" autocomplete="off"></label>{% endif %}</th>{% endif %}<th>ID</th><th>Артикул</th><th class="nomenclature-publications-heading">Опубликовано на</th><th>Название</th><th>Бренд</th><th></th></tr></thead>
         <tbody>
           {% for product in products %}
             <tr class="{% if avito_highlight and product.avito_connected %}avito-connected-row{% elif zero_stock_highlight and product.global_stock == 0 %}zero-stock-row{% endif %}">
               {% if can_bulk_delete %}<td class="bulk-delete-cell" data-bulk-cell hidden>{% if can_delete_tech %}<label class="bulk-delete-check"><input type="checkbox" value="tech:{{ product.pk }}" data-bulk-product data-product-name="{{ product.name }}" aria-label="Выбрать {{ product.name }} для удаления" autocomplete="off"></label>{% endif %}</td>{% endif %}
               <td class="mono">{{ product.id }}</td>
               <td class="mono">{{ product.sku|default:"—" }}</td>
+              {% include "nomenclature/_publication_badges.html" %}
               <td><a class="strong" href="{% url 'nomenclature:tech_detail' product.pk %}"{% if product.title_image %} data-product-title-image="{% url 'nomenclature:product_title_image' 'tech' product.pk %}"{% endif %}>{{ product.name }}</a></td>
               <td>{{ product.brand.name }}</td>
               <td><a class="table-action" href="{% url 'nomenclature:tech_detail' product.pk %}">Открыть</a></td>
@@ -103,14 +105,15 @@
         </button>
         <div id="nomenclature-series-{{ platform.pk }}-{% if series %}{{ series.pk }}{% else %}none{% endif %}" class="collapsible-content table-scroll">
       <table class="nomenclature-table">
-        <colgroup>{% if can_bulk_delete %}<col class="nomenclature-col-select" data-bulk-column hidden>{% endif %}<col class="nomenclature-col-id"><col class="nomenclature-col-sku"><col class="nomenclature-col-name"><col class="nomenclature-col-meta"><col class="nomenclature-col-action"></colgroup>
-        <thead><tr>{% if can_bulk_delete %}<th class="bulk-delete-cell" data-bulk-cell hidden>{% if can_delete_cd %}<label class="bulk-delete-check"><input type="checkbox" data-bulk-group aria-label="Выбрать все товары группы {{ platform.name }} · {{ series.name|default:'Без серии' }}" autocomplete="off"></label>{% endif %}</th>{% endif %}<th>ID</th><th>Артикул</th><th>Название</th><th>CUSA/PPSA</th><th></th></tr></thead>
+        <colgroup>{% if can_bulk_delete %}<col class="nomenclature-col-select" data-bulk-column hidden>{% endif %}<col class="nomenclature-col-id"><col class="nomenclature-col-sku"><col class="nomenclature-col-publications"><col class="nomenclature-col-name"><col class="nomenclature-col-meta"><col class="nomenclature-col-action"></colgroup>
+        <thead><tr>{% if can_bulk_delete %}<th class="bulk-delete-cell" data-bulk-cell hidden>{% if can_delete_cd %}<label class="bulk-delete-check"><input type="checkbox" data-bulk-group aria-label="Выбрать все товары группы {{ platform.name }} · {{ series.name|default:'Без серии' }}" autocomplete="off"></label>{% endif %}</th>{% endif %}<th>ID</th><th>Артикул</th><th class="nomenclature-publications-heading">Опубликовано на</th><th>Название</th><th>CUSA/PPSA</th><th></th></tr></thead>
         <tbody>
           {% for product in products %}
             <tr class="{% if avito_highlight and product.avito_connected %}avito-connected-row{% elif zero_stock_highlight and product.global_stock == 0 %}zero-stock-row{% endif %}">
               {% if can_bulk_delete %}<td class="bulk-delete-cell" data-bulk-cell hidden>{% if can_delete_cd %}<label class="bulk-delete-check"><input type="checkbox" value="cd:{{ product.pk }}" data-bulk-product data-product-name="{{ product.name }}" aria-label="Выбрать {{ product.name }} для удаления" autocomplete="off"></label>{% endif %}</td>{% endif %}
               <td class="mono">{{ product.id }}</td>
               <td class="mono">{{ product.sku|default:"—" }}</td>
+              {% include "nomenclature/_publication_badges.html" %}
               <td><a class="strong" href="{% url 'nomenclature:cd_detail' product.pk %}"{% if product.title_image %} data-product-title-image="{% url 'nomenclature:product_title_image' 'cd' product.pk %}"{% endif %}>{{ product.name }}</a></td>
               <td class="mono">{{ product.cusa_ppsa_code|default:"—" }}</td>
               <td><a class="table-action" href="{% url 'nomenclature:cd_detail' product.pk %}">Открыть</a></td>

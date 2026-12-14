@@ -36,6 +36,7 @@ urlpatterns = [
     path("avito/connections/<int:pk>/unbind/", views.listing_unbind, name="unbind"),
     path("avito/products/<str:product_kind>/<int:pk>/", views.product_profile_save, name="product_save"),
     path("avito/products/<str:product_kind>/<int:pk>/photos/", views.product_photo_add, name="photo_add"),
+    path("avito/products/<str:product_kind>/<int:pk>/photos/<int:photo_id>/", views.product_photo_image, name="photo_image"),
     path("avito/products/<str:product_kind>/<int:pk>/photos/<int:photo_id>/delete/", views.product_photo_delete, name="photo_delete"),
     path("avito/products/<str:product_kind>/<int:pk>/photos/<int:photo_id>/move/", views.product_photo_move, name="photo_move"),
 ]

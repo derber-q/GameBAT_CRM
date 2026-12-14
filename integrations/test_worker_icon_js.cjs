@@ -14,26 +14,23 @@ async function check(mode, fails = false) {
     setAttribute(name, value) { this.attributes[name] = value; },
     querySelector() { throw new Error('Индикатор не должен переписывать SVG текстовым глифом'); },
   };
-  const audioStatus = {textContent: ''}, feedStatus = {textContent: ''};
-  const root = {dataset: {user: 'test', statusUrl: '/fake-status', soundUrl: '/fake-audio'},
-    querySelector: selector => selector === '[data-worker-audio-status]' ? audioStatus : feedStatus};
+  const feedStatus = {textContent: ''};
+  const root = {dataset: {statusUrl: '/fake-status'}, querySelector: () => feedStatus};
   const document = {
     querySelector: selector => selector === '[data-worker-monitor]' ? root
       : selector === '[data-worker-alert]' ? icon : null,
     querySelectorAll: () => [], addEventListener() {},
   };
-  let audioPlayed = 0;
+  let audioCreated = 0;
   const context = {
     document, AbortController, setTimeout: () => 1, clearTimeout() {},
-    Audio: class { constructor() { this.dataset = {}; } pause() {} play() { audioPlayed++; return Promise.resolve(); } },
-    window: {addEventListener() {}, GameBAT: {
-      notificationSound: {register: () => () => {}},
-      marketAlertState: {IndexedState: class { enabled() { return Promise.resolve(false); } }},
-    }},
+    Audio: class { constructor() { audioCreated++; } },
+    window: {addEventListener() {}},
     fetch: async () => {
       if (fails) throw new Error('Synthetic status failure');
       return {ok: true, redirected: false, json: async () => ({
-        alarm: mode === 'error', starting: mode === 'starting', incidents: [], services: [],
+        alarm: mode === 'error', starting: mode === 'starting', reconnecting: mode === 'reconnecting',
+        incidents: mode === 'error' ? [{id: 'worker-error'}] : [], services: [],
         server_time: new Date().toISOString(), controller_label: 'Тестовый контроллер',
         mode: 'managed', running_count: 0, stopped_count: 0, disabled_count: 0,
       })};
@@ -41,16 +38,17 @@ async function check(mode, fails = false) {
   };
   vm.runInNewContext(source, context);
   await new Promise(resolve => setImmediate(resolve));
-  const expected = fails ? 'starting' : mode;
+  const expected = fails || mode === 'reconnecting' ? 'starting' : mode;
   assert.equal(icon.dataset.state, expected);
   assert.equal(icon.hidden, expected === 'healthy');
   assert.equal(icon.attributes['aria-label'], icon.title);
   assert.ok(icon.title.length > 0);
-  assert.equal(audioPlayed, 0);
+  if (mode === 'reconnecting' && !fails) assert.match(icon.title, /Восстановление связи с Telegram/);
+  assert.equal(audioCreated, 0);
 }
 
 (async () => {
-  for (const mode of ['starting', 'error', 'healthy']) await check(mode);
+  for (const mode of ['starting', 'reconnecting', 'error', 'healthy']) await check(mode);
   await check('error', true);
-  console.log('Worker indicator: SVG, startup/error/healthy, unavailable feed and silent disabled audio: OK');
+  console.log('Worker indicator: startup, reconnection, error, healthy and unavailable feed without audio: OK');
 })().catch(error => { console.error(error); process.exitCode = 1; });

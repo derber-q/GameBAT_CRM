@@ -20,6 +20,7 @@ from warehouse.storage_services import clear_storage_locations_if_zero
 from warehouse.valuation import warehouse_owned_quantity, weighted_warehouse_cost
 from .commissions import calculate_avito_commission, calculate_avito_commissions
 from .models import Sale, SaleCDItem, SaleTechItem, SaleCustomItem
+from .qr_payments import QR_FEE_RATES, qr_payment_fee
 from partners.customers import resolve_customer
 from .partner_payments import money, payment_values, record_settlement, reverse_settlement, resolve_payment_partner
 from creditors.prepayments import validate_prepayment_sale, spend_prepayment, reverse_prepayment
@@ -386,6 +387,8 @@ def _create_sale(
     if price_type == Sale.PriceType.WHOLESALE and sale_type != Sale.SaleType.WHOLESALE:
         raise ValidationError("Оптовая цена доступна только для оптовой продажи.")
     operation, custom_prepared = _prepare_manual_lines(lines, sale_type=sale_type, note=note)
+    if payment_method in QR_FEE_RATES and (sale_type != Sale.SaleType.RETAIL or operation != Sale.OperationKind.NORMAL):
+        raise ValidationError("Оплата по QR доступна только для обычной розничной продажи.")
     _validate_expense_received(operation, cash_received_amount)
     if operation != Sale.OperationKind.NORMAL and (external_prices is not None or sale_type == Sale.SaleType.CONSIGNMENT or price_type == Sale.PriceType.CONSIGNMENT):
         raise ValidationError("Системные позиции нельзя оформлять как реализацию или внешний заказ.")
@@ -458,6 +461,13 @@ def _create_sale(
         if not note:
             raise ValidationError("При использовании скидки или доплаты обязательно укажите примечание к продаже.")
     method = Sale.PaymentMethod(payment_method)
+    qr_fee = qr_payment_fee(total, method)
+    total += qr_fee
+    if method in QR_FEE_RATES:
+        if total >= Decimal("1e18"):
+            raise ValidationError("Сумма с доплатой за QR превышает допустимый размер.")
+        if cash_received_amount not in (None, "") and money(cash_received_amount) != total:
+            raise ValidationError("Для QR-оплаты полученная сумма должна совпадать с итогом с доплатой.")
     if (method == Sale.PaymentMethod.CASH and partner is not None and total > 0
             and cash_received_amount not in (None, '') and money(cash_received_amount) == 0):
         method = Sale.PaymentMethod.PARTNER_DEBT
@@ -493,6 +503,7 @@ def _create_sale(
         paid_at=timezone.now() if immediate_payment else None,
         paid_by=actor if immediate_payment else None,
         total_amount=total,
+        qr_fee_amount=qr_fee,
         cash_received_amount=actual_received,
         extra_cash_amount=extra_cash,
         note=note,
@@ -637,7 +648,7 @@ def set_sale_payment_method(*, actor, sale_id, payment_method):
 @retry_database_lock
 @transaction.atomic
 def mark_sale_paid(*, actor, sale_id, cash_received_amount=None, settlement_confirmation="", note=None,
-                   settlement_partner_id=None, payment_method=None):
+                   settlement_partner_id=None, payment_method=None, complete_direct_delivery=False):
     """Подтверждает постоплату один раз с актуальным расчётом партнёра. Рейсовая финализация проверяется до денег; наличные и долг проводятся согласованно."""
     if Sale.objects.filter(pk=sale_id, sale_type=Sale.SaleType.DIGITAL).exists():
         from digital_sales.services import complete_sale
@@ -652,6 +663,11 @@ def mark_sale_paid(*, actor, sale_id, cash_received_amount=None, settlement_conf
         raise ValidationError("Отменённую продажу оплачивать нельзя.")
     if sale.payment_status == Sale.PaymentStatus.PAID:
         raise ValidationError("Заказ уже оплачен.")
+    if complete_direct_delivery:
+        if not sale.deferred_trip_prepayment or payment_method != Sale.PaymentMethod.PREPAYMENT_ACCOUNT:
+            raise ValidationError('Автоматическое завершение доступно только для рейсовой оплаты со счёта предоплаты.')
+    elif sale.deferred_trip_prepayment:
+        raise ValidationError('Оплата со счёта предоплаты выполняется при финализации рейса.')
     if payment_method not in (None, '', sale.payment_method, Sale.PaymentMethod.PREPAYMENT_ACCOUNT):
         raise ValidationError("Недопустимый способ подтверждения оплаты.")
     if not sale.is_postpayment:
@@ -701,10 +717,14 @@ def mark_sale_paid(*, actor, sale_id, cash_received_amount=None, settlement_conf
             raise ValidationError('Полученная сумма с учётом предоплаты меньше уже внесённого аванса.')
         credit_sale_payment(sale=sale, actor=actor)
     sale.payment_status = Sale.PaymentStatus.PAID
+    if complete_direct_delivery:
+        sale.order_status = Sale.OrderStatus.DELIVERED
     sale.paid_at = timezone.now()
     sale.paid_by = actor
     update_fields = ["payment_status", "payment_method", "updated_at", "cash_received_amount", "extra_cash_amount", "paid_at", "paid_by", "debt_repayment_amount", "debt_offset_amount", "debt_advance_amount", "note"]
     update_fields.append("prepayment_used_amount")
+    if complete_direct_delivery:
+        update_fields.append("order_status")
     if sale.partner_id != original_partner_id:
         update_fields.extend(('partner', 'partner_name_snapshot'))
     if _complete_if_ready(sale):

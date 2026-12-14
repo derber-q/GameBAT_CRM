@@ -57,7 +57,7 @@
     card.className = 'panel market-attention-card market-order-unacknowledged';
     card.dataset.marketAttention = order.id;
     const label = document.createElement('strong');
-    label.textContent = `Заказ Яндекса №${order.order_id}`;
+    label.textContent = order.label || `Заказ Яндекса №${order.order_id}`;
     card.append(label);
     if (order.detail_url) {
       const link = document.createElement('a');
@@ -67,7 +67,7 @@
       const form = document.createElement('form');
       form.method = 'post'; form.action = order.ack_url; form.dataset.marketAck = '';
       const accept = document.createElement('button');
-      accept.type = 'submit'; accept.className = 'button'; accept.textContent = 'Заказ принят';
+      accept.type = 'submit'; accept.className = 'button'; accept.textContent = order.ack_label || 'Заказ принят';
       form.append(accept); card.append(form);
     }
     return card;
@@ -84,7 +84,7 @@
     document.querySelectorAll('[data-market-pending-count]').forEach(node => {node.textContent = snapshot.count;});
     document.querySelectorAll('[data-market-counter]').forEach(node => {
       node.classList.toggle('has-pending', snapshot.count > 0);
-      const label = `Яндекс Маркет: непринятых заказов — ${snapshot.count}`;
+      const label = `Яндекс Маркет: оповещений — ${snapshot.count}`;
       node.setAttribute('aria-label', label);
       node.title = label;
     });

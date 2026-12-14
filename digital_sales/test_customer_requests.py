@@ -184,6 +184,73 @@ class CustomerWorkflowTests(TestCase):
         self.assertEqual(list(BalanceMovement.objects.values_list('pk','delta')),movements)
         self.assertFalse(request.deliveries.filter(kind__in=['customer_result','customer_receipt']).exists())
 
+    def test_compact_priced_xbox_delivery_accepts_backup_address_and_password_on_separate_lines(self):
+        from .models import SupplierPurchase
+
+        request = self.sent_request('Xbox Ultimate на новый аккаунт, 1 мес.')
+        order = self.supplier_order(request, rows='● Xbox Ultimate Новый аккаунт 1 мес. · 1011 руб | #6099', total='1011')
+        checklist_id = order.messages.get(kind='checklist').message_id
+        heading = '✅ @Synthetic_store | #6099 | 1011 руб | Показать ✅\n• Xbox Ultimate — Новый акк, 1 мес.\nДанные аккаунта ниже\n'
+        body = 'Логин -- primary@example.invalid\nПароль -- SyntheticMain123\n\nРезервная почта:\nbackup@example.invalid\nSyntheticBackup123'
+        entity = {'type':'pre','offset':len(heading.encode('utf-16-le'))//2,'length':len(body.encode('utf-16-le'))//2}
+        before = list(BalanceMovement.objects.values_list('pk', 'delta'))
+        update = self.event(heading+body, sender=55, chat=-100123, kind='supergroup', reply=checklist_id, entities=[entity])
+        accept_update(update, owner=self.owner)
+        request.refresh_from_db()
+        order.refresh_from_db()
+        self.assertTrue(order.goods_received)
+        self.assertTrue(service.can_create_sale(request))
+        result = '\n'.join(decrypt(request.encrypted_result)['parts'])
+        self.assertIn('Резервная почта: backup@example.invalid', result)
+        self.assertIn('Пароль резервной почты: SyntheticBackup123', result)
+        self.assertNotIn('1011 руб', result)
+        self.assertEqual(SupplierPurchase.objects.filter(order=order).count(), 1)
+        self.assertEqual(list(BalanceMovement.objects.values_list('pk', 'delta')), before)
+        self.assertIsNone(order.sale_id)
+        self.assertFalse(request.deliveries.filter(kind='customer_result').exists())
+
+    def test_compact_priced_delivery_with_wrong_amount_requires_review(self):
+        request = self.sent_request()
+        order = self.supplier_order(request)
+        self.event('✅ @Synthetic_store | #6099 | 500 руб | Показать ✅',
+                   sender=55, chat=-100123, kind='supergroup', reply=order.messages.get(kind='checklist').message_id)
+        order.refresh_from_db()
+        request.refresh_from_db()
+        self.assertFalse(order.goods_received)
+        self.assertEqual(order.state, DigitalOrder.State.REVIEW)
+        self.assertEqual(order.cost, Decimal('844'))
+        self.assertFalse(service.can_create_sale(request))
+
+    def test_supplier_cancellation_closes_linked_request_and_notifies_customer_once(self):
+        request = self.sent_request()
+        order = self.supplier_order(request)
+        movements = list(BalanceMovement.objects.values_list('pk', 'delta'))
+        for _ in range(2):
+            self.event('❌ @GameBAT_Store | Заказ #6099 отменён', sender=55,
+                       chat=-100123, kind='supergroup')
+        request.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual(order.state, DigitalOrder.State.CANCELLED)
+        self.assertEqual(request.state, 'cancelled')
+        self.assertEqual(service.controls(request)['reply_markup']['inline_keyboard'], [])
+        self.assertNotIn(request.number, service.menu_payload()['text'])
+        self.assertEqual(list(BalanceMovement.objects.values_list('pk', 'delta')), movements)
+        notice = request.deliveries.get(kind='customer_cancel')
+        self.assertEqual(notice.chat_id, self.chat.pk)
+        self.assertEqual(decrypt(notice.encrypted_payload), {'text': f'Заказ №{request.number} отменён.'})
+        self.drain()
+        notice.refresh_from_db()
+        self.assertEqual(notice.state, 'sent')
+
+    def test_supplier_cancellation_as_direct_first_reply_closes_request(self):
+        request = self.sent_request()
+        self.event('❌ Заказ #6099 отменён', sender=55, chat=-100123, kind='supergroup',
+                   reply=request.supplier_message_id)
+        request.refresh_from_db()
+        self.assertEqual(request.state, 'cancelled')
+        self.assertEqual(request.digital_order.state, DigitalOrder.State.CANCELLED)
+        self.assertEqual(request.deliveries.filter(kind='customer_cancel').count(), 1)
+
     def test_cancelled_sent_request_card_preserves_truth_about_supplier_delivery(self):
         request=self.sent_request()
         request.state='cancelled'; request.save(update_fields=['state'])
@@ -472,6 +539,106 @@ class CustomerWorkflowTests(TestCase):
             self.assertIn(value,text)
         for hidden in ('83 руб','YanPtach','Цена покупки'): self.assertNotIn(hidden,text)
         self.assertEqual(DigitalOrder.objects.count(),1)
+
+    def test_second_supplier_reply_replaces_cancelled_order_before_sale(self):
+        from .services import confirm_order
+
+        request = self.sent_request('Пустой аккаунт Турция')
+        original = self.empty_account_order(request)
+        first_reply = original.messages.get(kind='checklist').message_id
+        self.event(self.account_card(), sender=55, chat=-100123, kind='supergroup', reply=first_reply)
+        request.refresh_from_db()
+        self.assertTrue(service.can_create_sale(request))
+
+        replacement = self.empty_account_order(request, '10065')
+        second_reply = replacement.messages.get(kind='checklist').message_id
+        self.event(self.account_card().replace('PansSynthetic', 'CorrectSynthetic'),
+                   sender=55, chat=-100123, kind='supergroup', reply=second_reply)
+        request.refresh_from_db()
+        original.refresh_from_db()
+        self.assertEqual(request.digital_order_id, original.pk)
+        self.assertFalse(service.can_create_sale(request))
+        with self.assertRaisesMessage(ValidationError, 'ответил двумя номерами'):
+            confirm_order(actor=self.user, order_id=original.pk, revision=original.revision)
+
+        self.event('Заказ #10064 отменён', sender=55, chat=-100123, kind='supergroup')
+        request.refresh_from_db()
+        self.assertEqual(request.digital_order_id, replacement.pk)
+        self.assertEqual(request.state, 'ready')
+        self.assertTrue(service.can_create_sale(request))
+        self.assertIn('CorrectSynthetic', str(decrypt(request.encrypted_result)))
+        self.assertFalse(request.deliveries.filter(kind__in=['customer_result', 'customer_cancel']).exists())
+
+    def test_completed_sale_gets_corrected_delivery_once_without_another_sale(self):
+        from django.urls import reverse
+        from sales.models import Sale
+        from .ingestion import expected_balance
+        from .request_replacement import apply_replacement
+        from .services import cancel_digital_sale
+        from .supplier_accounting import post_replacement_purchase
+
+        request = self.retail_request(text='Пустой аккаунт Турция', price='500')
+        self.drain()
+        request.refresh_from_db()
+        original = self.empty_account_order(request)
+        self.event(self.account_card(), sender=55, chat=-100123, kind='supergroup',
+                   reply=original.messages.get(kind='checklist').message_id)
+        self.callback(request, 'confirm')
+        self.drain()
+        request.refresh_from_db()
+        self.assertEqual(request.result_status, 'delivered')
+        sale_id = request.digital_order.sale_id
+        sales_count = Sale.objects.count()
+
+        replacement = self.empty_account_order(request, '10065')
+        self.event(self.account_card().replace('PansSynthetic', 'CorrectSynthetic'),
+                   sender=55, chat=-100123, kind='supergroup',
+                   reply=replacement.messages.get(kind='checklist').message_id)
+        self.assertIn(request.number, service.menu_payload()['text'])
+        self.assertIn('#10065', service.order_card(request)['text'])
+        self.assertIsNone(request.deliveries.filter(event_key__contains=':replacement:').first())
+        movements = list(BalanceMovement.objects.values_list('pk', 'delta'))
+        supplier_balance = self.supplier.balance
+        expected_supplier_balance = expected_balance(self.supplier)
+        self.callback(request, 'replace', replacement.pk)
+        self.assertIn('Замена ожидает выдачи', service.menu_payload()['text'])
+        self.drain()
+        self.assertFalse(apply_replacement(request_id=request.pk, order_id=replacement.pk, actor=self.user))
+        request.refresh_from_db()
+        replacement.refresh_from_db()
+        self.assertEqual(request.digital_order.sale_id, sale_id)
+        self.assertEqual(request.replacement_order_id, replacement.pk)
+        self.assertEqual(replacement.state, DigitalOrder.State.REPLACEMENT)
+        self.assertEqual(request.result_status, 'delivered')
+        menu = service.menu_payload()
+        self.assertNotIn(request.number, menu['text'])
+        self.assertEqual(menu['reply_markup']['inline_keyboard'], [])
+        self.assertEqual(Sale.objects.count(), sales_count)
+        posting = BalanceMovement.objects.get(replacement_purchase__order=replacement)
+        self.assertEqual((posting.kind, posting.delta, posting.sale_id), ('replacement', Decimal('-83'), sale_id))
+        self.assertEqual(post_replacement_purchase(order_id=replacement.pk, actor=self.user), posting)
+        self.assertEqual(list(BalanceMovement.objects.exclude(pk=posting.pk).values_list('pk', 'delta')), movements)
+        self.assertEqual(self.supplier.balance, supplier_balance - Decimal('83'))
+        self.assertEqual(expected_balance(self.supplier), expected_supplier_balance)
+        self.assertEqual(request.deliveries.filter(kind='customer_receipt').count(), 1)
+        sent = request.deliveries.get(kind='customer_result', event_key__contains=':replacement:')
+        self.assertEqual(sent.state, 'sent')
+        self.assertIn('CorrectSynthetic', decrypt(sent.encrypted_payload)['text'])
+        self.assertNotIn('PansSynthetic', decrypt(sent.encrypted_payload)['text'])
+
+        web = self.client_class()
+        web.force_login(self.user)
+        dashboard = web.get(reverse('digital_sales:dashboard'), {'q': '10065', 'buyer': 'retail', 'state': 'completed'})
+        self.assertEqual([row.pk for row in dashboard.context['orders']], [replacement.pk])
+        self.assertContains(dashboard, request.digital_order.sale.visible_id)
+        order_page = web.get(reverse('digital_sales:order', args=[replacement.pk]))
+        self.assertEqual(order_page.context['sale_order'].pk, original.pk)
+        self.assertContains(order_page, 'Розничный покупатель')
+        self.assertContains(order_page, 'Списание за закупку по замене')
+
+        cancel_digital_sale(actor=self.user, sale_id=sale_id, comment='Возврат покупателю')
+        self.assertEqual(self.supplier.balance, supplier_balance - Decimal('83'))
+        self.assertEqual(expected_balance(self.supplier), expected_supplier_balance)
 
     def test_account_card_without_reply_matches_unique_purchase_cost_region_time(self):
         request=self.sent_request('Пустой аккаунт Турция'); order=self.empty_account_order(request)
@@ -981,11 +1148,12 @@ class CustomerWorkflowTests(TestCase):
         self.sequence=0
         self.client=Mock(); self.client.call.side_effect=lambda method,payload:{'message_id':1000+CustomerRequestMessage.objects.filter(state='sent').count()}
 
-    def event(self,text,*,sender=88,chat=-999,kind='group',reply=None,data=None,edit_id=None):
+    def event(self,text,*,sender=88,chat=-999,kind='group',reply=None,data=None,edit_id=None,entities=None):
         self.sequence+=1
         source={'message_id':edit_id or self.sequence,'date':int(timezone.now().timestamp()),
             'chat':{'id':chat,'type':kind},'from':{'id':sender,'first_name':'Synthetic'},'text':text}
         if reply: source['reply_to_message']={'message_id':reply}
+        if entities is not None: source['entities']=entities
         if data:
             update={'update_id':self.sequence,'callback_query':{'id':str(self.sequence),'data':data,'from':{'id':sender},'message':source}}
         else: update={'update_id':self.sequence,'edited_message' if edit_id else 'message':source}

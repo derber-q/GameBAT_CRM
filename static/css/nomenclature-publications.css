@@ -1,0 +1,19 @@
+/* Компактная индикация публикаций по последним снимкам площадок в CRM. */
+.nomenclature-col-id { width: 8%; }
+.nomenclature-col-sku { width: 17%; }
+.nomenclature-col-publications { width: 112px; }
+.nomenclature-col-name { width: auto; }
+.nomenclature-col-meta { width: 14%; }
+.nomenclature-publications-heading { white-space: normal; }
+.nomenclature-publications { vertical-align: middle; }
+.publication-badges { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.publication-badge { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; }
+.publication-badge img { display: block; object-fit: contain; }
+.publication-badge:hover, .publication-badge:focus-visible { background: var(--gb-page-bg); outline: 2px solid var(--gb-primary); outline-offset: 1px; }
+.publication-badge-pending img { opacity: .45; filter: grayscale(1); }
+.publication-pending-mark { position: absolute; right: -2px; bottom: -2px; min-width: 14px; height: 14px; border-radius: 4px; background: var(--gb-page-bg); color: var(--gb-text); font-size: 13px; font-weight: 700; line-height: 9px; text-align: center; }
+[data-bulk-enabled] .nomenclature-col-id { width: 7%; }
+[data-bulk-enabled] .nomenclature-col-sku { width: 16%; }
+[data-bulk-enabled] .nomenclature-col-publications { width: 112px; }
+[data-bulk-enabled] .nomenclature-col-name { width: auto; }
+[data-bulk-enabled] .nomenclature-col-meta { width: 13%; }

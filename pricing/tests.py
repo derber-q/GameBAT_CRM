@@ -356,5 +356,5 @@ class PricingTests(TestCase):
         self.assertContains(response, f'id="{control_id}"')
         self.assertEqual(html.count(f'id="{control_id}"'), 1)
         self.assertContains(response, f'aria-controls="pricing-brand-{brand.pk}"')
-        self.assertContains(response, "app.js?v=20261116-scan-1")
+        self.assertContains(response, "app.js?v=20261213-scan-2")
         self.assertContains(response, "data-global-barcode-search")

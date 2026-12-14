@@ -116,6 +116,24 @@ def finalize_arrival(*, actor, arrival_id, expected_revision, raw_rows, proposed
     arrival.finalized_by=actor
     arrival.revision+=1
     arrival.save(update_fields=['proposed_prices','finalized_at','finalized_by','revision'])
+    from sales.models import Sale
+    from sales.services import mark_sale_paid
+    deferred_operations = TripOrderOperation.objects.filter(
+        order__trip_id=arrival.trip_id, active=True, sale__payment_status=Sale.PaymentStatus.UNPAID,
+        calculation__arrival_id=arrival.pk,
+        calculation__payment_method_after_finalization=Sale.PaymentMethod.PREPAYMENT_ACCOUNT,
+    ).select_related('sale').order_by('sale__partner_id', 'sale_id')
+    for operation in deferred_operations:
+        if not actor.has_perm('creditors.change_debt'):
+            raise ValidationError('Для финализации рейса требуется право списания со счёта предоплаты.')
+        try:
+            mark_sale_paid(actor=actor,sale_id=operation.sale_id,
+                payment_method=Sale.PaymentMethod.PREPAYMENT_ACCOUNT,complete_direct_delivery=True)
+        except ValidationError as exc:
+            raise ValidationError([
+                f'{operation.sale.visible_id} ({operation.sale.partner_name_snapshot}): {message}'
+                for message in exc.messages
+            ]) from exc
     _record_trip_change(arrival.trip,actor,'Подтверждена итоговая финализация рейса',
         {'control_total':str(arrival.control_total),'rows':changes,'proposed_prices':proposals})
     return arrival

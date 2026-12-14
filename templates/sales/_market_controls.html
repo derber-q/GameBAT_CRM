@@ -3,6 +3,9 @@
   {% if market.order.last_error %}<p class="alert alert-error">{{ market.order.last_error }}</p>{% endif %}
   {% if market.latest_request.state == 'pending' or market.latest_request.state == 'running' %}<small role="status">Запрос в Маркет обрабатывается. Обновите страницу после выполнения.</small>{% elif market.latest_request.state == 'error' %}<p class="alert alert-error">Не удалось выполнить запрос: {{ market.latest_request.last_error }}</p>{% endif %}
   {% if market.order.fake %}<p class="help-text">Тестовый заказ</p>{% endif %}
+  {% if market.return_to_receive and market.can_view_order %}
+    <a class="button button-small button-secondary" href="{% url 'yandex_market:order' market.order.pk %}#market-returns">Возврат Маркета · принять на склад</a>
+  {% endif %}
   <span class="badge" role="status" data-market-status-label{% if not market.show_status %} hidden{% endif %}>{% if market.show_status %}{{ market.status_label }}{% endif %}</span>
   {% if market.can_manage %}
     {% if market.needs_boxes %}<p class="help-text" data-market-ready-placeholder>Укажите коробки в заказе Маркета перед готовностью к отгрузке.</p>{% endif %}

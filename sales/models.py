@@ -14,6 +14,7 @@ from catalog.models import CD, Tech
 from partners.models import SalesPlatform
 from warehouse.models import Warehouse
 from .print_agent_models import PrintAgent  # noqa: F401
+from .qr_payments import QR_FEE_RATES
 
 
 def temporary_sale_id():
@@ -55,6 +56,9 @@ class Sale(models.Model):
         CASH_POSTPAY = "cash_postpay", "Наличные — постоплата"
         BANK_ACCOUNT = "bank_account", "Банковский перевод"
         BANK_TRANSFER_POSTPAY = "bank_transfer_postpay", "Банковский перевод — постоплата"
+        QR_SBP = "qr_sbp", "QR — СБП"
+        QR_PAY = "qr_pay", "QR — PAY"
+        QR_CARD = "qr_card", "QR — CARD"
         PARTNER_DEBT = "partner_debt", "В долг"
         PREPAYMENT_ACCOUNT = "prepayment_account", "Счёт предоплаты"
 
@@ -64,7 +68,7 @@ class Sale(models.Model):
 
         @property
         def is_bank_payment(self):
-            return self in (self.BANK_ACCOUNT, self.BANK_TRANSFER_POSTPAY, self.BANK_CARD)
+            return self in (self.BANK_ACCOUNT, self.BANK_TRANSFER_POSTPAY, self.BANK_CARD) or self in QR_FEE_RATES
 
         @property
         def is_postpayment(self):
@@ -130,6 +134,8 @@ class Sale(models.Model):
         verbose_name="Подтвердил оплату", null=True, blank=True, editable=False,
     )
     total_amount = models.DecimalField("Сумма", max_digits=20, decimal_places=2, default=0, editable=False)
+    qr_fee_amount = models.DecimalField("Комиссия QR-оплаты", max_digits=20, decimal_places=2,
+        default=0, db_default=0, editable=False)
     cash_received_amount = models.DecimalField(
         "Получено от покупателя", max_digits=20, decimal_places=2,
         null=True, blank=True, validators=[MinValueValidator(0)], editable=False,
@@ -184,6 +190,11 @@ class Sale(models.Model):
             models.CheckConstraint(condition=(~models.Q(operation_kind="EXPENSE") | (models.Q(total_amount=0, extra_cash_amount=0) & (models.Q(cash_received_amount__isnull=True) | models.Q(cash_received_amount=0)))), name="expense_sale_no_revenue"),
             models.CheckConstraint(condition=~models.Q(payment_method="undefined") | models.Q(payment_status="unpaid"), name="sale_undefined_payment_unpaid"),
             models.CheckConstraint(condition=models.Q(total_amount__gte=0), name="sale_total_nonnegative"),
+            models.CheckConstraint(condition=(
+                models.Q(payment_method__in=tuple(QR_FEE_RATES), sale_type="retail", operation_kind="normal",
+                         payment_status="paid", qr_fee_amount__gte=0, qr_fee_amount__lte=models.F("total_amount"))
+                | (~models.Q(payment_method__in=tuple(QR_FEE_RATES)) & models.Q(qr_fee_amount=0))
+            ), name="sale_retail_qr_payment_valid"),
             models.CheckConstraint(condition=models.Q(refunded_amount__gte=0), name="sale_refund_nonnegative"),
             models.CheckConstraint(
                 condition=(
@@ -278,6 +289,10 @@ class Sale(models.Model):
         return 'В долг' if self.is_partner_debt else self.PaymentStatus(self.payment_status).label
 
     @property
+    def goods_amount(self):
+        return self.total_amount - self.qr_fee_amount
+
+    @property
     def is_cash_payment(self):
         return self.PaymentMethod(self.payment_method).is_cash_payment
 
@@ -288,6 +303,19 @@ class Sale(models.Model):
     @property
     def is_postpayment(self):
         return self.PaymentMethod(self.payment_method).is_postpayment
+
+    @property
+    def deferred_trip_prepayment(self):
+        if (not self.pk or not self.direct_delivery or self.is_cancelled or
+                self.payment_status != self.PaymentStatus.UNPAID):
+            return False
+        from orders.models import TripOrderOperation
+        try:
+            operation = self.trip_operation
+        except TripOrderOperation.DoesNotExist:
+            return False
+        return (operation.active and
+            operation.calculation.get('payment_method_after_finalization') == self.PaymentMethod.PREPAYMENT_ACCOUNT)
 
     @property
     def can_select_payment_partner(self):
@@ -643,9 +671,15 @@ class MarketPrintJob(models.Model):
 
 
 class MarketOrderAttention(models.Model):
-    """Внутренняя отметка сотрудника; присутствует только у новых импортированных продаж."""
-    order = models.OneToOneField('yandex_market.OrderMetadata', on_delete=models.PROTECT,
-        related_name='staff_attention', verbose_name='Заказ Маркета')
+    """Оповещение сотрудника об отдельном событии по заказу Маркета."""
+    class Kind(models.TextChoices):
+        NEW = 'new', 'Заказ Яндекса'
+        CANCELLED = 'cancelled', 'Отмена заказа Яндекса'
+        RETURNED = 'returned', 'Возврат заказа Яндекса'
+
+    order = models.ForeignKey('yandex_market.OrderMetadata', on_delete=models.PROTECT,
+        related_name='attention_events', verbose_name='Заказ Маркета')
+    kind = models.CharField('Вид события', max_length=10, choices=Kind.choices, default=Kind.NEW)
     notification_started_at = models.DateTimeField('Начало оповещений', default=timezone.now, editable=False)
     acknowledged_at = models.DateTimeField('Принят сотрудником', null=True, blank=True, editable=False)
     acknowledged_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
@@ -658,7 +692,16 @@ class MarketOrderAttention(models.Model):
         constraints = [models.CheckConstraint(condition=(
             models.Q(acknowledged_at__isnull=True, acknowledged_by__isnull=True)
             | models.Q(acknowledged_at__isnull=False, acknowledged_by__isnull=False)
-        ), name='market_attention_ack_complete')]
+        ), name='market_attention_ack_complete'),
+            models.UniqueConstraint(fields=['order', 'kind'], name='market_attention_order_kind_unique')]
+
+    @property
+    def label(self):
+        return f'{self.get_kind_display()} №{self.order.order_id}'
+
+    @property
+    def ack_label(self):
+        return 'Заказ принят' if self.kind == self.Kind.NEW else 'Подтвердить'
 
 
 from .avito_order_models import AvitoBrowserOrder, AvitoShippingPrintJob  # noqa: E402,F401

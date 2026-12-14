@@ -1,41 +1,71 @@
-"""Минимальный Bot API без повторов отправки и без исключений с URL/токеном."""
+"""Bot API: повтор чтения после разрыва; отправки с неизвестным результатом не повторяются."""
 import json
+import logging
 from pathlib import Path
 import requests
 from django.conf import settings
 from core.external_policy import require_live_operation
+from .transport import transport_reason
+
+logger = logging.getLogger('gamebat.business')
 
 
 class TelegramError(Exception):
-    def __init__(self, category, *, uncertain=False, method='', status_code=None):
+    def __init__(self, category, *, uncertain=False, method='', status_code=None, transport_reason=''):
         self.category, self.uncertain = category, uncertain
         self.method = method
         self.status_code = status_code if type(status_code) is int else None
+        self.transport_reason = transport_reason
         super().__init__('Telegram: ' + category)
 
 
 class TelegramClient:
+    # Повторяется ровно тот же offset. Отправки, правки и финансовые команды
+    # отсутствуют в списке: после обрыва их результат может быть неизвестен.
+    READ_METHODS = frozenset(('getMe', 'getWebhookInfo', 'getUpdates', 'getFile',
+                             'getChatMember', 'getChat', 'getMyCommands', 'getChatMenuButton'))
     METHODS = frozenset(['getMe', 'getWebhookInfo', 'getUpdates', 'sendMessage', 'sendDocument', 'sendPhoto', 'answerCallbackQuery', 'editMessageText', 'editMessageCaption', 'editMessageReplyMarkup', 'getFile', 'getChatMember', 'getChat', 'pinChatMessage', 'unpinChatMessage', 'deleteMessage', 'setMyCommands', 'getMyCommands', 'setChatMenuButton', 'getChatMenuButton'])
 
     def __init__(self, token, session=None):
         require_live_operation('telegram_client')
         self._token = token
+        self._owns_session = session is None
         self._session = session or requests.Session()
+
+    def _request(self, method, data, files, sending):
+        attempts = 2 if method in self.READ_METHODS else 1
+        for attempt in range(1, attempts + 1):
+            try:
+                return self._session.post(f'https://api.telegram.org/bot{self._token}/{method}',
+                    json=data if files is None else None, data=data if files else None, files=files,
+                    timeout=(5, 65 if sending else 30 if method == 'getUpdates' else 12), allow_redirects=False)
+            except requests.RequestException as exc:
+                category = 'timeout' if isinstance(exc, requests.Timeout) else 'network'
+                reason = transport_reason(exc)
+                retry = attempt < attempts
+                logger.warning('telegram_transport_failed method=%s category=%s reason=%s attempt=%s retry=%s',
+                               method, category, reason, attempt, retry)
+                # После смены VPN-маршрута прежний пул TCP может быть непригоден.
+                # Новый запрос чтения получает новое соединение, не ждёт backoff worker.
+                self._session.close()
+                if self._owns_session:
+                    self._session = requests.Session()
+                if not retry:
+                    raise TelegramError(category, uncertain=sending, method=method,
+                                        transport_reason=reason) from None
 
     def call(self, method, data=None, *, files=None):
         require_live_operation('telegram_api')
         if method not in self.METHODS:
             raise ValueError('Недопустимый метод Telegram')
         sending = method in ('sendDocument', 'sendPhoto', 'sendMessage')
+        response = self._request(method, data, files, sending)
         try:
-            response = self._session.post(f'https://api.telegram.org/bot{self._token}/{method}',
-                json=data if files is None else None, data=data if files else None, files=files,
-                timeout=(5, 65 if sending else 30 if method == 'getUpdates' else 12), allow_redirects=False)
             payload = response.json()
-        except requests.Timeout:
-            raise TelegramError('timeout', uncertain=sending, method=method) from None
-        except (requests.RequestException, ValueError):
-            raise TelegramError('network', uncertain=sending, method=method) from None
+        except ValueError:
+            logger.warning('telegram_response_invalid method=%s http_status=%s', method, response.status_code)
+            raise TelegramError('invalid_response', uncertain=sending, method=method,
+                                status_code=response.status_code) from None
         if not isinstance(payload, dict) or not payload.get('ok'):
             if (method == 'unpinChatMessage' and isinstance(payload, dict) and payload.get('error_code') == 400
                     and any(reason in str(payload.get('description', '')).lower()

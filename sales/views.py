@@ -2,6 +2,7 @@
 
 Склад, деньги и долг проводят штатные сервисы; исторические строки сохраняют снимки."""
 import uuid
+from collections import defaultdict
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -21,6 +22,7 @@ from .forms import SaleCreateForm, WholesalePriceImportForm
 from .models import Sale
 from catalog.models import CD, Tech
 from .listing import list_groups, sales_queryset, status_context
+from .partner_credit import partner_credit_preview
 from .partner_payments import payment_partner_choices
 from .storage_locations import sale_storage_locations
 from .market_controls import with_market_controls, market_context
@@ -125,16 +127,21 @@ def _parse_lines(post):
 
 
 def _consignment_options():
-    options = []
+    lots_by_product = defaultdict(list)
     for kind, model, field in (("cd", CDConsignmentStock, "cd"), ("tech", TechConsignmentStock, "tech")):
         for stock in model.objects.filter(quantity__gt=0, platform__partner__is_archived=False).select_related(field, "platform__partner", "warehouse"):
             product = getattr(stock, field)
-            options.append({
+            partner_id = stock.platform.partner.pk
+            lots_by_product[(partner_id, kind, product.pk)].append({
                 "kind": kind, "stock_id": stock.pk, "quantity": stock.quantity,
-                "partner_id": stock.platform.partner.pk, "platform_id": stock.platform_id,
+                "partner_id": partner_id, "platform_id": stock.platform_id,
                 "unit_price": f"{stock.receivable_per_unit:.2f}",
                 "label": f"{stock.platform.name} — {product.name} — {stock.warehouse.name} ({stock.quantity} шт.)",
             })
+    options = []
+    for lots in lots_by_product.values():
+        partner_quantity = sum(lot["quantity"] for lot in lots)
+        options.extend({**lot, "partner_quantity": partner_quantity} for lot in lots)
     return sorted(options, key=lambda row: row["label"].casefold())
 
 
@@ -308,6 +315,7 @@ def sale_create(request):
     return render(request, "sales/create.html", {
         "creation_key": report['report_id'] if report else request.POST.get("creation_key") or str(uuid.uuid4()),
         "form": form,
+        "partner_credit": partner_credit_preview(request.user),
         "can_view_sales": request.user.is_superuser or request.user.has_perm("sales.view_sales"),
         "can_import_wholesale": request.user.is_superuser or request.user.has_perm("sales.import_wholesale_price"),
         "initial_items": _posted_initial_items(request.POST) if request.method == "POST" else draft["lines"] if draft else [],

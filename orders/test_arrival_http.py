@@ -6,6 +6,7 @@ from .arrival_models import TripArrival
 from .arrival_finalization import finalization_rows
 from sales.models import Sale
 from supplies.models import Supply
+from sales.services import cancel_sale
 
 
 class ArrivalHTTPTests(ArrivalFixture, TestCase):
@@ -15,7 +16,7 @@ class ArrivalHTTPTests(ArrivalFixture, TestCase):
         self.assertRedirects(response,reverse('orders:trip_detail',args=[self.trip.pk]))
         return TripArrival.objects.get(trip=self.trip)
 
-    def create_document(self, order):
+    def create_document(self, order, payment_method='cash_postpay'):
         response=self.client.get(reverse('orders:operation_prepare',args=[order.pk]))
         if response.status_code==200:
             self.assertNotContains(response,'Курсы для этой операции')
@@ -26,7 +27,7 @@ class ArrivalHTTPTests(ArrivalFixture, TestCase):
         self.assertNotContains(page,'Курсы для этой операции')
         draft=page.context['trip_draft']; rows=page.context['initial_supply_lines'] if order.is_stock_order else page.context['initial_items']
         payload={'trip_draft':draft['key'],'warehouse':self.warehouse.pk,'warehouse_id':self.warehouse.pk,
-            'payment_method':'cash_postpay','weight_transport_cost':'0','product_type':[r['product_type'] for r in rows],
+            'payment_method':payment_method,'weight_transport_cost':'0','product_type':[r['product_type'] for r in rows],
             'product_id':[r['product_id'] for r in rows],'quantity':[r['quantity'] for r in rows],
             'trip_row':[r['trip_row'] for r in rows],'unit_discount':['0']*len(rows),
             'supplier_id':[r['supplier_id'] for r in rows], 'purchase_unit_cost':[r['unit_cost'] for r in rows]}
@@ -41,6 +42,44 @@ class ArrivalHTTPTests(ArrivalFixture, TestCase):
         response=self.client.get(reverse('orders:operation_prepare',args=[self.order.pk]))
         self.assertRedirects(response,reverse('orders:trip_detail',args=[self.trip.pk]))
         self.assertFalse(Sale.objects.exists()); self.assertFalse(Supply.objects.exists())
+
+    def test_prepayment_account_is_offered_after_finalization(self):
+        arrival=self.confirm()
+        self.create_document(self.order)
+        self.create_document(self.stock_order)
+        arrival.refresh_from_db()
+        rows=finalization_rows(arrival)
+        payload={'revision_number':arrival.revision}
+        for field,values in {
+            'product_type':[r.product_type for r in rows],'product_id':[r.product_id for r in rows],
+            'baseline_quantity':[r.global_quantity for r in rows],'baseline_cost':[str(r.current_cost) for r in rows],
+            'corrected_cost':[str(r.current_cost) for r in rows],'change_source':['unchanged']*len(rows)}.items():payload[field]=values
+        self.assertEqual(self.client.post(reverse('orders:arrival_finalization',args=[self.trip.pk]),payload).status_code,302)
+        sale=Sale.objects.get()
+        cancel_sale(actor=self.user,sale_id=sale.pk,comment='Повторное оформление')
+
+        response=self.client.get(reverse('orders:operation_prepare',args=[self.order.pk]))
+        if response.status_code==200:
+            response=self.client.post(reverse('orders:operation_prepare',args=[self.order.pk]),{})
+        self.assertEqual(response.status_code,302)
+        page=self.client.get(response.url)
+        self.assertContains(page,'value="prepayment_account"')
+
+    def test_prepayment_account_is_offered_before_finalization(self):
+        self.confirm()
+        response=self.client.get(reverse('orders:operation_prepare',args=[self.order.pk]))
+        if response.status_code==200:
+            response=self.client.post(reverse('orders:operation_prepare',args=[self.order.pk]),{})
+        self.assertEqual(response.status_code,302)
+        page=self.client.get(response.url)
+        self.assertContains(page,'value="prepayment_account"')
+        self.assertContains(page,'Выбранная предоплата спишется со счёта партнёра при общей финализации рейса.')
+        self.create_document(self.order, payment_method='prepayment_account')
+        sale=Sale.objects.get()
+        self.assertEqual(sale.payment_status, Sale.PaymentStatus.UNPAID)
+        detail=self.client.get(reverse('sales:detail',args=[sale.pk]))
+        self.assertContains(detail,'Счёт предоплаты, списание после финализации рейса')
+        self.assertNotContains(detail,'Отметить как оплаченную')
 
     def test_arrival_documents_joint_finalization_and_separate_posting(self):
         arrival=self.confirm()

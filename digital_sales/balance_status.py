@@ -21,22 +21,26 @@ def supplier_balance_status(supplier):
     from digital_shop.models import PurchaseLine,ConfirmedRefund
     movements=supplier.movements
     internal=movements.aggregate(total=Sum('delta'))['total'] or ZERO
-    posted={row['sale_id']:-row['total'] for row in movements.filter(sale__isnull=False)
+    posted={row['sale_id']:-row['total'] for row in movements.filter(sale__isnull=False).exclude(kind='replacement')
         .values('sale_id').annotate(total=Sum('delta'))}
     api_posted={}
     for line in PurchaseLine.objects.filter(digital_order__supplier=supplier,supplier_movement__isnull=False).select_related('supplier_movement'):
         movement=line.supplier_movement
         if movement.supplier_id==supplier.pk:
             api_posted[line.digital_order_id]=movement
-    purchases=SupplierPurchase.objects.filter(order__supplier=supplier,superseded_by__isnull=True).select_related('order')
+    purchases=SupplierPurchase.objects.filter(order__supplier=supplier,superseded_by__isnull=True).select_related(
+        'order','replacement_movement')
     pending=closed=ZERO
     for purchase in purchases:
         order=purchase.order
         charged=posted.get(order.sale_id,ZERO) if order.sale_id else ZERO
+        replacement_movement = getattr(purchase, 'replacement_movement', None)
+        if replacement_movement:
+            charged -= replacement_movement.delta
         api=api_posted.get(order.pk)
         if api and (api.sale_id is None or api.sale_id!=order.sale_id): charged-=api.delta
         remaining=max(ZERO,purchase.amount-charged)
-        if order.processing_stopped:
+        if order.processing_stopped and order.state != order.State.REPLACEMENT:
             if not order.sale_id: closed+=remaining
         else:
             pending+=remaining
@@ -55,7 +59,7 @@ def supplier_balance_status(supplier):
         if uncertain: status='uncertain'
         elif difference==ZERO: status='matched'
         elif (purchases.filter(occurred_at__gt=at).exists()
-                or movements.exclude(kind='sale').filter(created_at__gt=at).exists()
+                or movements.exclude(kind__in=('sale', 'replacement')).filter(created_at__gt=at).exists()
                 or ConfirmedRefund.objects.filter(line__digital_order__supplier=supplier,created_at__gt=at).exists()):
             status='outdated'
         else: status='mismatch'

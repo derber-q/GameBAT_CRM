@@ -105,6 +105,9 @@ def private(source,sender,callback,update_id):
         elif action=='link' and len(parts)==5 and parts[4].isascii() and parts[4].isdecimal():
             from .request_matching import attach
             attach(request,DigitalOrder.objects.select_for_update().get(pk=int(parts[4])),method='staff',actor=user)
+        elif action=='replace' and len(parts)==5 and parts[4].isascii() and parts[4].isdecimal() and len(parts[4])<=19:
+            from .request_replacement import apply_replacement
+            apply_replacement(request_id=request.pk, order_id=int(parts[4]), actor=user)
         elif action=='ack_change':
             if request.state!='changed': raise ValidationError('Изменение заявки не ожидает проверки.')
             request.state='linked' if request.digital_order_id else 'sent'

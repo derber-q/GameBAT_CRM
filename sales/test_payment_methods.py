@@ -56,9 +56,72 @@ class PaymentMethodsTests(TestCase):
         return self.warehouse.cash_register.balance, self.warehouse.safe.balance
 
     def test_forms_offer_payment_methods_including_partner_debt(self):
-        expected = {"cash", "cash_postpay", "bank_account", "bank_transfer_postpay", "partner_debt", "prepayment_account"}
+        expected = {"cash", "cash_postpay", "bank_account", "bank_transfer_postpay", "partner_debt",
+                    "prepayment_account", "qr_sbp", "qr_pay", "qr_card"}
         self.assertEqual({key for key, _ in SaleCreateForm().fields["payment_method"].choices}, expected)
         self.assertEqual({key for key, _ in SaleStatisticsFilterForm().fields["payment_methods"].choices}, expected | {'bank_card'})
+
+    def test_retail_qr_fees_are_saved_without_inflating_profit_or_cash(self):
+        balances = self.balances()
+        for method, fee in (("qr_sbp", "833.20"), ("qr_pay", "1033.54"), ("qr_card", "1093.94")):
+            with self.subTest(method=method):
+                sale = self.sale(method)
+                self.assertEqual(sale.qr_fee_amount, Decimal(fee))
+                self.assertEqual(sale.goods_amount, Decimal("10000.00"))
+                self.assertEqual(sale.cash_received_amount, Decimal("10000.00") + Decimal(fee))
+                self.assertEqual(sale.total_amount, sale.cash_received_amount)
+                self.assertEqual(sale.extra_cash_amount, 0)
+                self.assertTrue(sale.is_completed)
+                self.assertEqual(self.balances(), balances)
+                report = build_sales_statistics_report({"sale_ids": {sale.pk}})
+                self.assertEqual(report.totals.qr_fee, Decimal(fee))
+                self.assertEqual(report.totals.profit, Decimal("2000.00"))
+                self.assertEqual(report.totals.actual_revenue, sale.total_amount)
+                cancelled = cancel_sale(actor=self.actor, sale_id=sale.pk, comment="Возврат QR")
+                self.assertEqual(cancelled.sale.refunded_amount, sale.total_amount)
+                self.assertFalse(sale.cash_transactions.exists())
+                self.stock.refresh_from_db()
+                self.assertEqual(self.stock.quantity, 100)
+
+    def test_qr_amount_after_discount_and_rejects_non_retail_and_wrong_amount(self):
+        line = {**self.lines()[0], "unit_discount": "0.12"}
+        params = dict(actor=self.actor, warehouse_id=self.warehouse.pk, price_type="retail",
+                      payment_method="qr_card", lines=[line], note="Скидка")
+        for channel in ("avito", "wholesale"):
+            with self.assertRaisesMessage(ValidationError, "только для обычной розничной продажи"):
+                create_sale(sale_type=channel, partner_name="Тестовый клиент" if channel == "wholesale" else "", **params)
+        with self.assertRaisesMessage(ValidationError, "должна совпадать с итогом"):
+            create_sale(sale_type="retail", cash_received_amount="9999.88", **params)
+        sale = create_sale(sale_type="retail", **params)
+        self.assertEqual(sale.goods_amount, Decimal("9999.88"))
+        self.assertEqual(sale.qr_fee_amount, Decimal("1093.93"))
+        self.assertEqual(sale.total_amount, Decimal("11093.81"))
+
+    def test_create_form_records_qr_sale_and_shows_fee_in_invoice(self):
+        self.client.force_login(self.actor)
+        url = reverse("sales:create")
+        form_page = self.client.get(url)
+        self.assertContains(form_page, 'id="sale-qr-fee-rates"')
+        for label in ("СБП (+8,332%)", "PAY (+10,3354%)", "CARD (+10,939388%)"):
+            self.assertContains(form_page, label)
+        response = self.client.post(url, {
+            "warehouse": self.warehouse.pk, "price_type": "retail", "sale_type": "retail",
+            "payment_method": "qr_sbp", "product_type": ["cd"], "product_id": [self.product.pk],
+            "quantity": [1], "creation_key": form_page.context["creation_key"],
+        })
+        self.assertEqual(response.status_code, 302)
+        sale = Sale.objects.get(payment_method="qr_sbp")
+        self.assertEqual(sale.total_amount, Decimal("10833.20"))
+        detail = self.client.get(reverse("sales:detail", args=[sale.pk]))
+        self.assertContains(detail, "Доплата за QR-оплату")
+        invoice = self.client.get(reverse("sales:invoice", args=[sale.pk]))
+        workbook = load_workbook(BytesIO(invoice.content), data_only=True)
+        try:
+            values = {row[0]: row[6] for row in workbook.active.iter_rows(values_only=True)
+                      if row[0] in ("Доплата за QR-оплату", "Итого по заказу")}
+            self.assertEqual(values, {"Доплата за QR-оплату": 833.2, "Итого по заказу": 10833.2})
+        finally:
+            workbook.close()
 
     def test_immediate_payment_receipt_overpayment_completion_and_stock(self):
         for method in ("cash", "bank_account"):

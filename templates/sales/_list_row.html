@@ -12,7 +12,7 @@
     </div></td>
   {% endif %}
   <td class="numeric strong">{{ sale.total_amount }}</td>
-  <td>{{ sale.get_payment_method_display }}</td>
+  <td>{% if sale.deferred_trip_prepayment %}Счёт предоплаты при финализации рейса{% else %}{{ sale.get_payment_method_display }}{% endif %}</td>
   <td>
     {% if row.market %}
       {% include 'sales/_market_controls.html' with market=row.market market_return_to='list' suppress_staff_ack=True %}

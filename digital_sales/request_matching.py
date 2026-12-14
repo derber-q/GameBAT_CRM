@@ -115,7 +115,7 @@ def _processing_actor(request,actor=None):
 
 def refresh(request,*,actor=None):
     order=DigitalOrder.objects.select_for_update().get(pk=request.digital_order_id)
-    if request.state=='completed' or order.sale_id: return request
+    if request.state in ('completed','cancelled') or order.sale_id or order.processing_stopped: return request
     if not profile_compatible(request,order):
         raise ValidationError('Заказ поставщика уже назначен другому покупателю.')
     actor=_processing_actor(request,actor)
@@ -157,12 +157,65 @@ def attach(request,order,*,method,actor=None):
     return refresh(request,actor=actor)
 
 
+def cancel_from_supplier(order, event):
+    """Переносим подтверждённую отмену в связанную заявку в транзакции приёма."""
+    parsed = event.parsed
+    if (order.state != DigitalOrder.State.CANCELLED or order.sale_id or order.ignored_at
+            or event.order_id != order.pk or event.supplier_id != order.supplier_id
+            or parsed.get('unverified_forward')
+            or not (event.kind == 'cancelled' or parsed.get('cancelled'))):
+        return
+    requests = CustomerRequest.objects.select_for_update().filter(supplier_id=order.supplier_id)
+    request = requests.filter(digital_order=order).first()
+    reply = parsed.get('reply_to_message_id')
+    if not request and reply:
+        # Отмена может быть первым ответом. Связываем только по точному ответу в том же чате.
+        matches = list(requests.filter(digital_order__isnull=True, supplier_chat_id=event.chat_id,
+            supplier_message_id=reply, state__in=['sent', 'send_uncertain', 'changed'])[:2])
+        if len(matches) == 1:
+            request = matches[0]
+            request.digital_order = order
+            request.match_method = 'reply'
+    if not request or request.state in ('completed', 'cancelled'):
+        return
+    request.state = 'cancelled'
+    request.order_revision = order.revision
+    request.revision += 1
+    request.encrypted_result = request.result_status = ''
+    request.save(update_fields=['state', 'order_revision', 'revision', 'encrypted_result', 'result_status',
+                                'digital_order', 'match_method', 'updated_at'])
+    AuditEvent.objects.create(order=order, message=event, kind='customer_request_supplier_cancelled',
+                              detail=f'request={request.pk}')
+    from .request_replacement import alternatives, observe_replacement
+    if alternatives(request).exists():
+        if observe_replacement(request):
+            return
+    else:
+        service.enqueue_customer_cancellation(request)
+    service.notify_staff(request)
+
+
 def _observe(order,event):
     if not service.config() or not order: return
     linked=CustomerRequest.objects.select_for_update().filter(digital_order=order).first()
     if linked:
         if linked.state!='completed': refresh(linked)
         return
+    from .request_replacement import observe_replacement, requests_with_alternatives
+    if order.source == 'telegram':
+        related = list(requests_with_alternatives(order.supplier, order_id=order.pk)[:2])
+        if related:
+            if len(related) == 1:
+                request = related[0]
+                if not observe_replacement(request):
+                    request = CustomerRequest.objects.select_for_update().get(pk=request.pk)
+                    _, created = AuditEvent.objects.get_or_create(order=order, kind='supplier_replacement_pending',
+                        detail=f'request={request.pk}')
+                    if created:
+                        request.revision += 1
+                        request.save(update_fields=['revision', 'updated_at'])
+                        service.notify_staff(request)
+            return
     pending=CustomerRequest.objects.select_for_update().filter(supplier_id=order.supplier_id,
         supplier_chat_id=event.chat_id,digital_order__isnull=True,state__in=['sending','sent','send_uncertain','changed'])
     reply=event.parsed.get('reply_to_message_id')

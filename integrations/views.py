@@ -437,6 +437,19 @@ def product_photo_add(request, product_kind, pk):
     return redirect(reverse(f"nomenclature:{product_kind}_detail", args=[product.pk]) + "?avito_open=1#avito")
 
 
+@require_GET
+@permission_required_any("integrations.manage_avito_product")
+def product_photo_image(request, product_kind, pk, photo_id):
+    from django.http import Http404
+    from catalog.nomenclature_views import _media_response
+
+    if product_kind not in {"cd", "tech"}:
+        raise Http404
+    photo = get_object_or_404(AvitoProductPhoto, pk=photo_id,
+        **{f"profile__{product_kind}_id": pk, f"profile__{product_kind}__is_archived": False})
+    return _media_response(photo.image)
+
+
 @require_POST
 @permission_required_any("integrations.manage_avito_product")
 def product_photo_delete(request, product_kind, pk, photo_id):

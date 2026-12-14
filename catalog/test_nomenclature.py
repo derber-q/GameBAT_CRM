@@ -93,17 +93,17 @@ class NomenclatureListTests(NomenclatureDataMixin, TestCase):
     def test_tables_keep_groups_but_remove_duplicate_columns(self):
         response = self.client.get(reverse("nomenclature:list"))
 
-        for column in ("id", "sku", "name", "meta", "action"):
+        for column in ("id", "sku", "publications", "name", "meta", "action"):
             self.assertEqual(response.content.decode().count(f'class="nomenclature-col-{column}"'), 2)
 
         self.assertContains(
             response,
-            '<th>ID</th><th>Артикул</th><th>Название</th><th>CUSA/PPSA</th><th></th>',
+            '<th>ID</th><th>Артикул</th><th class="nomenclature-publications-heading">Опубликовано на</th><th>Название</th><th>CUSA/PPSA</th><th></th>',
             html=True,
         )
         self.assertContains(
             response,
-            '<th>ID</th><th>Артикул</th><th>Название</th><th>Бренд</th><th></th>',
+            '<th>ID</th><th>Артикул</th><th class="nomenclature-publications-heading">Опубликовано на</th><th>Название</th><th>Бренд</th><th></th>',
             html=True,
         )
         self.assertNotContains(response, "<th>Платформа</th>", html=True)

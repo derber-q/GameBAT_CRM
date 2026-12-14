@@ -195,7 +195,7 @@ def _confirm(actor, arrival, order, rows, changes, key, confirmation, details):
 @transaction.atomic
 def create_arrival_sale(*, actor, arrival_id, order_id, expected_revision, warehouse_id, lines=None,
         draft_key=None, payment_method='cash_postpay', note='', changes_confirmation=''):
-    """Создаёт связанную незавершённую продажу с подтверждением отклонений и идемпотентностью. Рейсовые direct-delivery и добавленные складские строки различаются."""
+    """Создаёт связанную продажу и сохраняет выбор оплаты до финализации рейса."""
     from sales.models import Sale
     from sales.services import _create_sale
     from .fulfillment import _link, prepaid_amount
@@ -205,19 +205,31 @@ def create_arrival_sale(*, actor, arrival_id, order_id, expected_revision, wareh
         return prior
     arrival = lock_arrival(arrival_id, expected_revision, finalized_allowed=True)
     order = _order(actor, arrival, order_id, False)
-    if payment_method not in (Sale.PaymentMethod.CASH_POSTPAY, Sale.PaymentMethod.BANK_TRANSFER_POSTPAY):
-        raise ValidationError('Продажа из рейса создаётся с постоплатой; оплату подтвердите после общей финализации.')
+    if payment_method not in (Sale.PaymentMethod.CASH_POSTPAY, Sale.PaymentMethod.BANK_TRANSFER_POSTPAY,
+            Sale.PaymentMethod.PREPAYMENT_ACCOUNT):
+        raise ValidationError('Для продажи из рейса выберите постоплату или счёт предоплаты.')
+    prepaid = prepaid_amount(order)
+    if payment_method == Sale.PaymentMethod.PREPAYMENT_ACCOUNT and prepaid:
+        raise ValidationError('По этому заказу уже внесён закупочный аванс. Выберите наличную постоплату.')
     arrival, rows, changes, quantity_restore = _prepare(actor,arrival,order,lines)
     _confirm(actor,arrival,order,rows,changes,key,changes_confirmation,{'warehouse_id':str(warehouse_id),'note':note,'payment_method':payment_method})
     if not rows:
         return None
+    deferred_prepayment = (payment_method == Sale.PaymentMethod.PREPAYMENT_ACCOUNT and not arrival.finalized)
+    sale_payment_method = Sale.PaymentMethod.CASH_POSTPAY if deferred_prepayment else payment_method
     sale = _create_sale(actor=actor, warehouse_id=warehouse_id, price_type='wholesale', sale_type='wholesale',
-        payment_method=payment_method, lines=rows, partner_id=order.partner_id,
+        payment_method=sale_payment_method, lines=rows, partner_id=order.partner_id,
         partner_name='' if order.partner_id else order.partner_name_snapshot or order.recipient,
-        note=note, creation_key=key, _direct_rows=rows, _prepaid=prepaid_amount(order))
+        note=note, creation_key=key, _direct_rows=rows, _prepaid=prepaid)
     if sale.total_amount < sale.procurement_prepaid_amount:
         raise ValidationError('Стоимость продажи меньше уже внесённого аванса. Сначала урегулируйте предоплату заказа.')
+    if deferred_prepayment:
+        from creditors.prepayments import validate_prepayment_sale
+        validate_prepayment_sale(actor=actor, partner=sale.partner, sale_type=sale.sale_type,
+            operation=sale.operation_kind, total=sale.total_amount, check_balance=False)
     snapshot = operation_snapshot(arrival,order,rows,quantity_restore=quantity_restore)
+    if deferred_prepayment:
+        snapshot['payment_method_after_finalization'] = Sale.PaymentMethod.PREPAYMENT_ACCOUNT
     _link(actor,order,{'key':str(key),'calculation':snapshot},sale=sale)
     return sale
 
@@ -373,8 +385,9 @@ def refresh_documents(arrival, *, actor=None):
                 cancel_supply(actor=actor,supply_id=operation.supply_id,comment='Все товары заказа не поступили')
                 continue
             _refresh_supply(operation.supply,rows)
-        operation.calculation = operation_snapshot(arrival,operation.order,rows,
+        calculation = operation_snapshot(arrival,operation.order,rows,
             quantity_restore=operation.calculation.get('quantity_restore'))
+        operation.calculation = {**operation.calculation, **calculation}
         operation._pending_trip_cost_write = True
         operation.save(update_fields=['calculation'])
 
@@ -410,9 +423,10 @@ def synchronize_sale_discounts(*, actor, sale):
         if not arrival.finalized:
             arrival.revision+=1
             arrival.save(update_fields=['revision'])
-            operation.calculation=operation_snapshot(arrival,operation.order,
+            calculation=operation_snapshot(arrival,operation.order,
                 cohort_rows(arrival,operation.order_id)+warehouse_rows(sale),
                 quantity_restore=operation.calculation.get('quantity_restore'))
+            operation.calculation = {**operation.calculation, **calculation}
             operation._pending_trip_cost_write=True
             operation.save(update_fields=['calculation'])
         _record_trip_change(arrival.trip,actor,f'Согласованы скидки продажи {sale.visible_id}',{'changes':changes})

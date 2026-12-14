@@ -74,6 +74,7 @@ body .crm-topbar .clock { display: flex; border-right: 0; font-variant-numeric: 
   body .crm-topbar .main-nav { display: none; }
   .mobile-section-label { align-self: center; display: block; flex: 1 1 auto; font-size: 15px; font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   body .crm-topbar .session-tools { background: transparent; gap: 14px; padding: 0 8px 0 12px; }
+  .crm-topbar .session-tools > .header-utilities { display: none; }
   .crm-topbar .market-alert-counters { gap: 10px; }
   .crm-topbar .market-alert-counter { height: 32px; width: 32px; }
   .crm-topbar .market-alert-logo { height: 24px; width: 24px; }

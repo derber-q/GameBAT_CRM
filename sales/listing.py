@@ -13,7 +13,7 @@ CHANNELS = ((Sale.SaleType.YANDEX_MARKET, 'Яндекс Маркет'), (Sale.Sa
 
 def sales_queryset():
     return with_market_controls(Sale.objects.select_related(
-        'warehouse', 'created_by', 'cancelled_by', 'consignment_platform', 'partner',
+        'warehouse', 'created_by', 'cancelled_by', 'consignment_platform', 'partner', 'trip_operation',
     ).prefetch_related('cd_items', 'tech_items', 'custom_items', 'consignment_items'))
 
 

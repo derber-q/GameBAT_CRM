@@ -221,7 +221,12 @@ class FinanceTests(TestCase):
         self.assertEqual(CashTransaction.objects.count(), before_cash)
         report = build_report({})
         self.assertEqual(report.totals.actual_money, Decimal('2000'))
-        self.assertEqual(report.totals.profit, Decimal('500'))
+        self.assertEqual(report.totals.actual_revenue, Decimal('2000'))
+        self.assertEqual(report.totals.payment_commission, Decimal('166.64'))
+        self.assertEqual(report.totals.profit, Decimal('333.36'))
+        self.assertEqual(report.products[0].profit, Decimal('333.36'))
+        self.assertEqual(sum(row.net_revenue for row in report.sales[0].lines), Decimal('1833.36'))
+        self.assertEqual(sale.digital_order.profit, Decimal('333.36'))
         cancel_sale(actor=self.user, sale_id=sale.pk, comment='Отмена розницы')
         sale.refresh_from_db()
         self.assertEqual(sale.refunded_amount, Decimal('2000'))
@@ -238,6 +243,31 @@ class FinanceTests(TestCase):
         with self.assertRaises(PermissionDenied):
             self.sale(actor=employee, buyer_id=None, is_retail=True)
         self.assertFalse(DigitalOrder.objects.exists())
+
+    def test_retail_payment_commission_is_rounded_once_in_web_and_excel(self):
+        from io import BytesIO
+        from django.urls import reverse
+        from openpyxl import load_workbook
+
+        sale = self.sale(buyer_id=None, is_retail=True, price='1.36',
+                         items=[{'name': 'A', 'cost': '0.25'}, {'name': 'B', 'cost': '0.25'}])
+        self.client.force_login(self.user)
+        params = {'sale_ids_text': str(sale.pk)}
+        page = self.client.get(reverse('statistics:index'), params)
+        self.assertContains(page, 'Комиссия СБП за цифровую розницу')
+        row = page.context['report'].sales[0]
+        self.assertEqual(row.actual_revenue, Decimal('1.36'))
+        self.assertEqual(row.payment_commission, Decimal('0.11'))
+        self.assertEqual(row.profit, Decimal('0.75'))
+        self.assertEqual(sorted(line.payment_commission for line in row.lines), [Decimal('0.05'), Decimal('0.06')])
+        response = self.client.get(reverse('statistics:export'), params)
+        self.assertEqual(response.status_code, 200)
+        with BytesIO(response.content) as contents:
+            workbook = load_workbook(contents, read_only=True, data_only=True)
+            summary = dict(workbook['Сводка'].values)
+            self.assertEqual(Decimal(str(summary['Комиссия СБП за цифровую розницу'])), Decimal('0.11'))
+            self.assertEqual(Decimal(str(summary['Чистая прибыль'])), Decimal('0.75'))
+            workbook.close()
 
     def test_retail_and_wallet_selection_are_exclusive(self):
         with self.assertRaises(ValidationError):

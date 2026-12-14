@@ -1,20 +1,12 @@
-/* Локальный статус и отдельный звуковой канал. GET не запускает обработчики. */
+/* Визуальный статус. GET не запускает обработчики. */
 (() => {
   'use strict';
   const root = document.querySelector('[data-worker-monitor]');
   if (!root) return;
   const icon = document.querySelector('[data-worker-alert]');
-  const audioStatus = root.querySelector('[data-worker-audio-status]');
   const feedStatus = root.querySelector('[data-worker-feed-status]');
-  const state = new window.GameBAT.marketAlertState.IndexedState(undefined, `gamebat-worker-alerts-${root.dataset.user}`);
-  const audio = new Audio(root.dataset.soundUrl);
-  audio.dataset.notificationChannel = 'workers';
-  const owner = `${Date.now()}:${Math.random()}`;
-  const period = 600000;
-  let enabled = false, blocked = false, fresh = false, pumping = false, stopped = false;
-  let incidents = [], offset = 0, timer, flight, controller, lastFeed = 0, cancelAudio;
-  const now = () => Date.now() + offset;
-  const report = window.GameBAT.notificationSound.register('workers', enableSound);
+  let stopped = false;
+  let timer, flight, controller;
   const text = (selector, value) => { const node = document.querySelector(selector); if (node) node.textContent = value; };
   const date = (value, fallback = 'Нет данных') => value && Number.isFinite(Date.parse(value))
     ? new Date(value).toLocaleString('ru-RU', {timeZone: 'Europe/Moscow'}) : fallback;
@@ -25,69 +17,20 @@
     icon.title = label;
     icon.setAttribute('aria-label', label);
   }
-  function soundState() { report(blocked ? 'blocked' : enabled ? 'on' : 'off', audioStatus.textContent); }
-  function stopAudio() { audio.pause(); cancelAudio?.(); }
-  function soundFailed() {
-    blocked = true;
-    audioStatus.textContent = 'Обработчики: звук недоступен. Нажмите общий значок звука и проверьте разрешение браузера.';
-    soundState();
-  }
-  async function play(lease) {
-    let timeout;
-    try {
-      audio.currentTime = 0;
-      await new Promise((resolve, reject) => {
-        cancelAudio = resolve;
-        audio.onended = resolve;
-        audio.onerror = () => reject(new Error('Audio unavailable'));
-        timeout = setTimeout(() => reject(new Error('Audio timeout')), 45000);
-        audio.play().then(async () => {
-          try { await state.started(lease); } catch (error) { reject(error); }
-        }, reject);
-      });
-    } finally {
-      clearTimeout(timeout); audio.pause(); audio.onended = audio.onerror = null; cancelAudio = null;
-    }
-  }
-  async function pump(test = false) {
-    if (pumping || (!test && (!enabled || blocked || !fresh || Date.now() - lastFeed > 30000))) return;
-    pumping = true;
-    let lease;
-    try {
-      lease = await state.claim(incidents, now(), owner, period, test && !incidents.length);
-      if (lease && (test || fresh)) await play(lease);
-    } catch (_) { soundFailed(); }
-    finally { if (lease) await state.release(lease).catch(() => {}); pumping = false; }
-  }
-  async function enableSound() {
-    // play вызывается в той же цепочке пользовательского действия; браузер
-    // вправе отказать, тогда визуальный сигнал продолжает работать.
-    blocked = false;
-    await pump(true);
-    if (!blocked) {
-      await state.enable(); enabled = true;
-      audioStatus.textContent = 'Звук предупреждений об обработчиках включён.';
-      soundState();
-    }
-  }
   function unavailable() {
-    fresh = false; incidents = []; stopAudio();
     setIcon('starting', 'Подключение к CRM: ожидаются актуальные данные об обработчиках');
     feedStatus.textContent = 'Нет актуальных данных об обработчиках. Проверьте сеть и вход в CRM.';
     text('[data-worker-summary]', feedStatus.textContent);
     for (const button of document.querySelectorAll('[data-worker-command] button')) button.disabled = true;
   }
   function render(data) {
-    const previousIds = new Set(incidents.map(item => item.id));
-    incidents = data.alarm ? data.incidents : [];
-    if (!data.alarm || [...previousIds].some(id => !incidents.some(item => item.id === id))) stopAudio();
-    fresh = true; lastFeed = Date.now(); offset = Date.parse(data.server_time) - Date.now();
-    setIcon(data.alarm ? 'error' : data.starting ? 'starting' : 'healthy',
+    setIcon(data.alarm ? 'error' : data.starting || data.reconnecting ? 'starting' : 'healthy',
       data.alarm ? (data.controller_alarm ? 'Контроллер недоступен' : 'Проблема обработчиков')
-        : data.starting ? 'Обработчики запускаются — ожидается подтверждение работы' : 'Обработчики работают');
+        : data.reconnecting ? 'Восстановление связи с Telegram — автоматическое переподключение'
+          : data.starting ? 'Обработчики запускаются — ожидается подтверждение работы' : 'Обработчики работают');
     feedStatus.textContent = '';
-    text('[data-worker-summary]', data.controller_label + (data.alarm ? ' · Требуется внимание' : data.starting ? ' · Обработчики запускаются' : data.mode === 'managed' ? ' · Все необходимые обработчики работают' : ''));
-    text('[data-worker-counts]', `Работают: ${data.running_count} · Запускаются: ${data.starting_count || 0} · Требуют внимания: ${data.stopped_count} · Отключены или не настроены: ${data.disabled_count}`);
+    text('[data-worker-summary]', data.controller_label + (data.alarm ? ' · Требуется внимание' : data.reconnecting ? ' · Связь с Telegram восстанавливается автоматически' : data.starting ? ' · Обработчики запускаются' : data.mode === 'managed' ? ' · Все необходимые обработчики работают' : ''));
+    text('[data-worker-counts]', `Работают: ${data.running_count} · Запускаются: ${data.starting_count || 0} · Восстанавливают связь: ${data.reconnecting_count || 0} · Требуют внимания: ${data.stopped_count} · Отключены или не настроены: ${data.disabled_count}`);
     text('[data-worker-observed]', date(data.observed_at));
     for (const agent of data.print_agents || []) {
       const node = document.querySelector(`[data-print-agent="${agent.id}"]`);
@@ -137,7 +80,6 @@
         history.append(tr);
       }
     }
-    state.enabled().then(value => { enabled = value; soundState(); pump(); }).catch(soundFailed);
   }
   async function poll() {
     if (flight || stopped) return flight;
@@ -149,7 +91,7 @@
         const response = await fetch(root.dataset.statusUrl, {credentials: 'same-origin', cache: 'no-store', signal: controller.signal});
         if (!response.ok || response.redirected) throw new Error('Status unavailable');
         const data = await response.json();
-        if (!Array.isArray(data.services) || !Array.isArray(data.incidents) || !Number.isFinite(Date.parse(data.server_time))) throw new Error('Invalid status');
+        if (!Array.isArray(data.services) || !Number.isFinite(Date.parse(data.server_time))) throw new Error('Invalid status');
         if (!stopped) render(data);
       } catch (_) { if (!stopped) unavailable(); }
       finally { clearTimeout(timeout); flight = null; if (!stopped) timer = setTimeout(poll, 15000); }
@@ -174,9 +116,8 @@
     } catch (_) { text('[data-worker-command-result]', 'Не удалось подтвердить приём команды. Повторите запрос; он защищён от дублирования.'); }
     finally { await poll(); }
   });
-  state.enabled().then(value => { enabled = value; soundState(); pump(); }).catch(soundFailed);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
-  window.addEventListener('pagehide', () => { stopped = true; clearTimeout(timer); controller?.abort(); stopAudio(); });
+  window.addEventListener('pagehide', () => { stopped = true; clearTimeout(timer); controller?.abort(); });
   window.addEventListener('pageshow', () => { if (stopped) { stopped = false; poll(); } });
   poll();
 })();

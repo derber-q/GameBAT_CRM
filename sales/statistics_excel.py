@@ -55,6 +55,8 @@ def render_statistics_workbook(report):
         ('Фактически получено денег / чистое движение', totals.actual_money),
         ('Погашено долгов', totals.debt_repayment), ('Взаимозачёт', totals.debt_offset), ('Изменение задолженности', totals.debt_change),
         ("Комиссия Avito", totals.commission),
+        ("Доплата за QR-оплату", totals.qr_fee),
+        ("Комиссия СБП за цифровую розницу", totals.payment_commission),
         ("Себестоимость", totals.cost), ("Чистая прибыль", totals.profit),
         ("Маржа, %", totals.margin), ("Наценка, %", totals.markup),
         ("Средний чек", totals.average_check),
@@ -67,12 +69,14 @@ def render_statistics_workbook(report):
     sales = workbook.create_sheet("Продажи")
     _header(sales, ("ID", "Дата завершения", "Склад", "Канал", "Оплата", "Стоимость товаров",
                     "Переплата", "Фактическая выручка", "Комиссия Avito", "Себестоимость", "Чистая прибыль",
-                    "Маржа, %", "Наценка, %", "Единиц", "Позиций", "Нет себестоимости", "Вид операции", "Примечание", 'Партнёр', 'Получено денег', 'Погашение долга', 'Взаимозачёт'))
+                    "Маржа, %", "Наценка, %", "Единиц", "Позиций", "Нет себестоимости", "Вид операции", "Примечание", 'Партнёр', 'Получено денег', 'Погашение долга', 'Взаимозачёт', 'Доплата за QR-оплату',
+                    "Комиссия СБП за цифровую розницу"))
     items = workbook.create_sheet("Позиции продаж")
     _header(items, ("Продажа ID", "Дата завершения", "Тип", "Товар ID", "Артикул", "Товар",
                     "Количество", "Цена единицы", "Себестоимость единицы", "Выручка",
                     "Комиссия Avito", "Выручка после комиссии",
-                    "Себестоимость", "Прибыль", "Маржа, %", "Наценка, %", "Примечание", "Прибыль за 1 шт."))
+                    "Себестоимость", "Прибыль", "Маржа, %", "Наценка, %", "Примечание", "Прибыль за 1 шт.",
+                    "Комиссия СБП за цифровую розницу"))
     for row in report.sales:
         sale = row.sale
         date = timezone.localtime(sale.completed_at).replace(tzinfo=None)
@@ -80,12 +84,14 @@ def render_statistics_workbook(report):
                         sale.get_payment_method_display(), row.goods_total, row.overpayment,
                         row.actual_revenue, row.commission, row.cost, row.profit, row.margin, row.markup,
                         row.units, row.positions, row.missing_lines, sale.get_operation_kind_display(), sale.note,
-                        sale.partner_name_snapshot, sale.cash_received_amount, sale.debt_repayment_amount, sale.debt_offset_amount))
+                        sale.partner_name_snapshot, sale.cash_received_amount, sale.debt_repayment_amount,
+                        sale.debt_offset_amount, sale.qr_fee_amount, row.payment_commission))
         for line in row.lines:
             _append(items, (sale.pk, date, line.kind.upper(), line.product_id, line.sku, line.name,
                             line.quantity, line.unit_price, line.unit_cost, line.revenue,
                             line.commission, line.net_revenue,
-                            line.cost, line.profit, line.margin, line.markup, sale.note, line.unit_profit))
+                            line.cost, line.profit, line.margin, line.markup, sale.note, line.unit_profit,
+                            line.payment_commission))
 
     products = workbook.create_sheet("Товары")
     _header(products, ("Тип", "ID", "Артикул", "Товар", "Категория", "Продано единиц",

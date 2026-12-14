@@ -8,7 +8,8 @@ from django.db.models import F
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from sales.models import Sale
+from sales.models import MarketOrderAttention, Sale
+from sales.notifications import require_staff_acknowledgement
 from sales.services import advance_order_status, cancel_sale, create_market_sale
 from warehouse.receipts import receive_return
 from .models import AuditEvent, OfferConnection, OrderLine, OrderMetadata, ReturnMetadata
@@ -20,6 +21,7 @@ AFTER_SHIPMENT_CANCELLATIONS = {
     "SHIPPED_TO_WRONG_DELIVERY_SERVICE", "SORTING_CENTER_LOST", "DROPOFF_LOST", "LOST",
     "FULL_NOT_RANSOM", "DAMAGED_BOX", "WRONG_ITEM_DELIVERED", "COURIER_RETURNED_ORDER",
 }
+FULL_REFUND_DECISIONS = {"REFUND_MONEY", "REFUND_MONEY_INCLUDING_SHIPMENT", "FAST_REFUND_MONEY"}
 STATUS_MAP = {
     ("PROCESSING", "STARTED"): Sale.OrderStatus.CREATED,
     ("PROCESSING", "READY_TO_SHIP"): Sale.OrderStatus.ASSEMBLED,
@@ -140,6 +142,7 @@ def _apply_order(pk, payload):
     remote_time = aware_date(payload.get("updateDate"))
     if remote_time and order.updated_remote_at and remote_time < order.updated_remote_at:
         return order
+    previous_status = order.status
     order.status = payload["status"]
     order.substatus = payload.get("substatus", "")
     order.fake = bool(payload.get("fake", False))
@@ -202,7 +205,6 @@ def _apply_order(pk, payload):
         for item, connection, unit_price in references:
             OrderLine.objects.create(order=order, remote_item_id=item["id"], connection=connection,
                                      quantity=item["count"], unit_price=unit_price.quantize(Decimal("0.01")))
-        from sales.notifications import require_staff_acknowledgement
         require_staff_acknowledgement(order)
     else:
         known = {line.remote_item_id: line for line in order.lines.select_related("connection__remote_offer")}
@@ -221,6 +223,11 @@ def _apply_order(pk, payload):
             if not order.shipped_once:
                 order.stock_deducted = False
                 order.save(update_fields=["stock_deducted"])
+            require_staff_acknowledgement(order, kind=MarketOrderAttention.Kind.CANCELLED)
+        return order
+    if order.status == "RETURNED":
+        if previous_status != "RETURNED":
+            _cancel_returned_sale(order, actor=integration.operator)
         return order
     target = STATUS_MAP.get((order.status, order.substatus), STATUS_MAP.get((order.status, "")))
     sequence = list(Sale.OrderStatus.values)
@@ -238,15 +245,71 @@ def save_return(order, payload):
     if int(payload["orderId"]) != order.order_id:
         raise ValidationError("Возврат относится к другому заказу.")
     allowed = ("id", "orderId", "creationDate", "updateDate", "refundStatus", "shipmentStatus", "items", "returnType", "fastReturn", "amount")
-    result, _ = ReturnMetadata.objects.update_or_create(order=order, return_id=int(payload["id"]), defaults={
+    return_id = int(payload["id"])
+    previous_snapshot = order.returns.filter(return_id=return_id).values_list("snapshot", flat=True).first() or {}
+    previous_update = aware_date(previous_snapshot.get("updateDate"))
+    incoming_update = aware_date(payload.get("updateDate"))
+    if incoming_update and previous_update and incoming_update < previous_update:
+        return order.returns.get(return_id=return_id)
+    result, _ = ReturnMetadata.objects.update_or_create(order=order, return_id=return_id, defaults={
         "status": payload.get("shipmentStatus", ""), "kind": payload.get("returnType", ""),
         "snapshot": {key: payload[key] for key in allowed if key in payload},
     })
+    if (result.status == "PICKED" and not result.accepted_at and not order.fake
+            and not result.snapshot.get("fastReturn")
+            and (previous_snapshot.get("shipmentStatus") != "PICKED" or result.last_error)):
+        try:
+            result = accept_return(return_pk=result.pk, actor=order.integration.operator)
+        except ValidationError as exc:
+            # Снимок сохраняется для разбора и повторной попытки после уточнения состава.
+            error = " ".join(exc.messages)
+            if result.last_error != error:
+                result.last_error = error
+                result.save(update_fields=["last_error"])
+    if result.snapshot.get("refundStatus") == "REFUNDED" and (
+        previous_snapshot.get("refundStatus") != "REFUNDED"
+        or previous_snapshot.get("items") != result.snapshot.get("items")
+    ):
+        _cancel_fully_returned_sale(order, actor=order.integration.operator)
     return result
 
 
+def _cancel_fully_returned_sale(order, *, actor):
+    """Сверяет товарные строки подтверждённых возвратов с исходным составом продажи."""
+    if not order.sale_id or order.fake or not order.stock_deducted or not order.shipped_once or order.sale.is_cancelled:
+        return
+    sold = defaultdict(int)
+    for line in order.lines.select_related("connection__remote_offer"):
+        sold[line.connection.remote_offer.offer_id] += line.quantity
+    refunded = defaultdict(int)
+    for snapshot in order.returns.filter(snapshot__refundStatus="REFUNDED").values_list("snapshot", flat=True):
+        for item in snapshot.get("items", []):
+            decisions = item.get("decisions") or []
+            if any(decision.get("decisionType") not in FULL_REFUND_DECISIONS for decision in decisions):
+                continue
+            offer, count = item.get("shopSku"), item.get("count")
+            if offer not in sold or type(count) is not int or count <= 0:
+                return
+            if decisions and any("count" in decision for decision in decisions):
+                decision_counts = [decision.get("count") for decision in decisions]
+                if any(type(value) is not int or value <= 0 for value in decision_counts) or sum(decision_counts) != count:
+                    continue
+            refunded[offer] += count
+    if sold and refunded == sold:
+        _cancel_returned_sale(order, actor=actor)
+
+
+def _cancel_returned_sale(order, *, actor):
+    if order.sale.is_cancelled:
+        return
+    result = cancel_sale(actor=actor, sale_id=order.sale_id, comment="Яндекс Маркет подтвердил полный возврат заказа.",
+                         _market=True, restore_stock=False)
+    if result.cancelled:
+        require_staff_acknowledgement(order, kind=MarketOrderAttention.Kind.RETURNED)
+
+
 @transaction.atomic
-def accept_return(*, return_pk, warehouse_id, actor):
+def accept_return(*, return_pk, actor, warehouse_id=None):
     changed = ReturnMetadata.objects.filter(pk=return_pk, accepted_at__isnull=True).update(accepted_at=timezone.now())
     if not changed:
         raise ValidationError("Возврат уже принят на склад.")
@@ -256,6 +319,11 @@ def accept_return(*, return_pk, warehouse_id, actor):
         raise ValidationError("По этому заказу нет невозвращённого складского списания.")
     if record.snapshot.get("fastReturn") or record.status in {"CANCELLED", "LOST", "UTILIZED", "PREPARED_FOR_UTILIZATION", "EXPROPRIATED"}:
         raise ValidationError("Статус возврата не допускает приём товара на склад.")
+    automatic = warehouse_id is None
+    if automatic:
+        if record.status != "PICKED":
+            raise ValidationError("Маркет ещё не подтвердил выдачу возврата магазину.")
+        warehouse_id = order.sale.warehouse_id
     order_lines = list(order.lines.select_for_update().select_related("connection__remote_offer", "connection__cd", "connection__tech"))
     by_offer = {line.connection.remote_offer.offer_id: line for line in order_lines}
     quantities = defaultdict(int)
@@ -263,7 +331,10 @@ def accept_return(*, return_pk, warehouse_id, actor):
         count = item.get("count")
         if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
             raise ValidationError("Некорректное количество в возврате.")
-        quantities[item["shopSku"]] += count
+        offer = item.get("shopSku")
+        if not isinstance(offer, str) or not offer:
+            raise ValidationError("Маркет не передал артикул товара в возврате.")
+        quantities[offer] += count
     if not quantities:
         raise ValidationError("В возврате отсутствуют товары.")
     lines = []
@@ -278,6 +349,9 @@ def accept_return(*, return_pk, warehouse_id, actor):
                    label=f"Возврат Маркета №{record.return_id}", sale_id=order.sale_id)
     record.warehouse_id = warehouse_id
     record.accepted_by = actor
-    record.save(update_fields=["warehouse", "accepted_by"])
-    AuditEvent.objects.create(integration=order.integration, actor=actor, action="accept_return", entity_id=str(record.pk), details={"warehouse_id": warehouse_id})
+    record.last_error = ""
+    record.save(update_fields=["warehouse", "accepted_by", "last_error"])
+    AuditEvent.objects.create(integration=order.integration, actor=actor, action="accept_return",
+                              entity_id=str(record.pk), details={"warehouse_id": warehouse_id, "automatic": automatic})
+    _cancel_fully_returned_sale(order, actor=actor)
     return record

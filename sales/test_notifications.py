@@ -38,7 +38,7 @@ class MarketAttentionTests(TestCase):
     def test_new_import_requires_ack_and_repeated_import_never_resets_it(self):
         payload = self.payload()
         order = import_order(self.integration, payload)
-        attention = order.staff_attention
+        attention = order.attention_events.get()
         self.assertIsNone(attention.acknowledged_at)
         self.assertEqual(self.snapshot().json()['count'], 1)
         self.assertEqual(self.snapshot().json()['repeat_seconds'], 180)
@@ -65,7 +65,7 @@ class MarketAttentionTests(TestCase):
         order_before = OrderMetadata.objects.values().get(pk=order.pk)
         stock_before = self.stock.__class__.objects.values().get(pk=self.stock.pk)
         with patch('yandex_market.client.YandexMarketClient.call', side_effect=AssertionError('API запрещён')):
-            acknowledge_order(actor=self.user, attention_id=order.staff_attention.pk)
+            acknowledge_order(actor=self.user, attention_id=order.attention_events.get().pk)
         self.assertEqual(Sale.objects.values().get(pk=order.sale_id), sale_before)
         self.assertEqual(OrderMetadata.objects.values().get(pk=order.pk), order_before)
         self.assertEqual(self.stock.__class__.objects.values().get(pk=self.stock.pk), stock_before)
@@ -97,9 +97,29 @@ class MarketAttentionTests(TestCase):
             cancelled_by=self.user, cancellation_comment='Отмена в тестовом сценарии')
         self.assertEqual(self.snapshot().json()['count'], 1)
 
+    def test_market_cancellation_is_a_separate_event_after_order_ack(self):
+        order = import_order(self.integration, self.payload())
+        original = order.attention_events.get()
+        acknowledge_order(actor=self.user, attention_id=original.pk)
+        payload = self.payload(status='CANCELLED', substatus='USER_CHANGED_MIND')
+        import_order(self.integration, payload)
+        order.sale.refresh_from_db()
+        self.assertTrue(order.sale.is_cancelled)
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 10)
+        alert, = self.snapshot().json()['orders']
+        self.assertNotEqual(alert['id'], original.pk)
+        self.assertEqual(alert['kind'], MarketOrderAttention.Kind.CANCELLED)
+        self.assertEqual(alert['label'], 'Отмена заказа Яндекса №123')
+        self.assertContains(self.client.get(reverse('sales:market_pending')), alert['label'])
+        self.assertEqual(self.client.post(alert['ack_url']).json()['count'], 0)
+        import_order(self.integration, payload)
+        self.assertEqual(self.snapshot().json()['count'], 0)
+        self.assertEqual(order.attention_events.count(), 2)
+
     def test_permissions_csrf_and_get_never_acknowledge(self):
         order = import_order(self.integration, self.payload())
-        url = reverse('sales:market_acknowledge', args=[order.staff_attention.pk])
+        url = reverse('sales:market_acknowledge', args=[order.attention_events.get().pk])
         self.assertEqual(self.client.get(url).status_code, 405)
         self.assertEqual(Client(enforce_csrf_checks=True).post(url).status_code, 403)
         self.client.force_login(self.worker)
@@ -133,7 +153,7 @@ class MarketAttentionTests(TestCase):
         snapshot = self.snapshot().json()
         self.assertEqual(snapshot['count'], 3)
         starts = {row['id']: row['started_at'] for row in snapshot['orders']}
-        attention = orders[1].staff_attention
+        attention = orders[1].attention_events.get()
         self.client.post(reverse('sales:market_acknowledge', args=[attention.pk]))
         remaining = self.snapshot().json()
         self.assertEqual(remaining['count'], 2)

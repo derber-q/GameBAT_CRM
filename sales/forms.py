@@ -6,10 +6,12 @@ from django import forms
 from warehouse.form_defaults import SingleWarehouseInitialMixin
 from warehouse.models import Warehouse
 from .models import Sale
+from .qr_payments import QR_FEE_RATES, RATE_SCALE, qr_payment_label
 from partners.customers import CustomerSelectionForm
 
 
 class SaleCreateForm(SingleWarehouseInitialMixin, CustomerSelectionForm):
+    qr_fee_preview = {"rates": QR_FEE_RATES, "scale": RATE_SCALE}
     warehouse = forms.ModelChoiceField(label="Склад", queryset=Warehouse.objects.all())
     sale_type = forms.ChoiceField(label="Тип продажи", choices=Sale.SaleType.choices)
     price_type = forms.ChoiceField(label="Тип цены", choices=Sale.PriceType.choices)
@@ -17,7 +19,7 @@ class SaleCreateForm(SingleWarehouseInitialMixin, CustomerSelectionForm):
     cash_received_amount = forms.DecimalField(
         label="Получено от покупателя", required=False, min_value=0,
         max_digits=20, decimal_places=2,
-        help_text="Пустое поле — стоимость товаров. Наличные с суммой 0 для партнёра из базы — продажа в долг. При постоплате сумму указывают при подтверждении оплаты.",
+        help_text="Пустое поле — сумма к оплате. Наличные с суммой 0 для партнёра из базы — продажа в долг. При постоплате сумму указывают при подтверждении оплаты.",
     )
     note = forms.CharField(
         label="Примечание", required=False, widget=forms.Textarea(attrs={"rows": 3}),
@@ -33,8 +35,12 @@ class SaleCreateForm(SingleWarehouseInitialMixin, CustomerSelectionForm):
             choice for choice in Sale.SaleType.choices
             if choice[0] not in {Sale.SaleType.CONSIGNMENT, Sale.SaleType.YANDEX_MARKET, Sale.SaleType.DIGITAL}
         ]
-        self.fields['payment_method'].choices = [choice for choice in self.fields['payment_method'].choices
-                                                if choice[0] != Sale.PaymentMethod.BANK_CARD]
+        self.fields["payment_method"].choices = [
+            (method, qr_payment_label(method, label) if method in QR_FEE_RATES else label)
+            for method, label in self.fields["payment_method"].choices
+            if method != Sale.PaymentMethod.BANK_CARD
+            and (not (imported_wholesale or imported_report) or method not in QR_FEE_RATES)
+        ]
         if imported_wholesale:
             self.fields["warehouse"].disabled = True
             self.fields["price_type"].disabled = True
@@ -55,6 +61,8 @@ class SaleCreateForm(SingleWarehouseInitialMixin, CustomerSelectionForm):
         if (cleaned.get("price_type") == Sale.PriceType.WHOLESALE
                 and cleaned.get("sale_type") not in (None, Sale.SaleType.WHOLESALE)):
             self.add_error("price_type", "Оптовая цена доступна только для оптовой продажи.")
+        if cleaned.get("payment_method") in QR_FEE_RATES and cleaned.get("sale_type") != Sale.SaleType.RETAIL:
+            self.add_error("payment_method", "Оплата по QR доступна только для розничной продажи.")
         if cleaned.get('payment_method') == Sale.PaymentMethod.PARTNER_DEBT:
             if cleaned.get('sale_type') != Sale.SaleType.WHOLESALE or not cleaned.get('partner_id'):
                 self.add_error('payment_method', 'Продажа в долг доступна только партнёру из справочника в оптовой продаже.')

@@ -21,6 +21,11 @@ from .ingestion import resolve_order, link_orders, store_manual_goods, correct_c
 from .crypto import decrypt
 
 
+REPLACEMENT_SALE = 'purchase__replacement_movement__sale'
+REPLACEMENT_ORDER = f'{REPLACEMENT_SALE}__digital_order'
+REPLACEMENT_REQUEST_ORDER = 'replacement_request__digital_order'
+
+
 def _page(request, rows, key, size):
     """Независимая пагинация журналов сохраняет поисковые фильтры страницы."""
     page = Paginator(rows, size).get_page(request.GET.get(key))
@@ -38,16 +43,24 @@ def _page(request, rows, key, size):
 @never_cache
 @require_http_methods(['GET'])
 def dashboard(request):
-    orders = DigitalOrder.objects.select_related('buyer', 'supplier', 'sale').prefetch_related('references')
+    orders = DigitalOrder.objects.select_related('buyer', 'supplier', 'sale',
+        f'{REPLACEMENT_ORDER}__buyer', f'{REPLACEMENT_REQUEST_ORDER}__buyer',
+        f'{REPLACEMENT_REQUEST_ORDER}__sale').prefetch_related('references')
     if request.GET.get('q'):
         query = request.GET['q'][:200]
-        orders = orders.filter(Q(buyer__name__icontains=query) | Q(items__icontains=query) | Q(references__number__icontains=query) | Q(sale__visible_id__icontains=query)).distinct()
-    if request.GET.get('state') in DigitalOrder.State.values:
-        orders = orders.filter(state=request.GET['state'])
+        orders = orders.filter(Q(buyer__name__icontains=query) | Q(items__icontains=query)
+            | Q(references__number__icontains=query) | Q(sale__visible_id__icontains=query)
+            | Q(**{f'{REPLACEMENT_SALE}__visible_id__icontains': query})
+            | Q(**{f'{REPLACEMENT_ORDER}__buyer__name__icontains': query})).distinct()
+    state = request.GET.get('state')
+    if state in DigitalOrder.State.values:
+        orders = orders.filter(Q(state=state) | Q(state=DigitalOrder.State.REPLACEMENT,
+            **{f'{REPLACEMENT_ORDER}__state': state}))
     if request.GET.get('buyer', '').isdecimal():
-        orders = orders.filter(buyer_id=int(request.GET['buyer']))
+        buyer_id = int(request.GET['buyer'])
+        orders = orders.filter(Q(buyer_id=buyer_id) | Q(**{f'{REPLACEMENT_ORDER}__buyer_id': buyer_id}))
     elif request.GET.get('buyer') == 'retail':
-        orders = orders.filter(is_retail=True)
+        orders = orders.filter(Q(is_retail=True) | Q(**{f'{REPLACEMENT_ORDER}__is_retail': True}))
     from django.utils.dateparse import parse_date
     for field, lookup in [('from', 'created_at__date__gte'), ('to', 'created_at__date__lte')]:
         try:
@@ -133,7 +146,9 @@ def manual(request):
 @never_cache
 @require_http_methods(['GET', 'POST'])
 def order_detail(request, pk):
-    order = get_object_or_404(DigitalOrder.objects.select_related('sale', 'buyer', 'supplier', 'edited_by'), pk=pk)
+    order = get_object_or_404(DigitalOrder.objects.select_related('sale', 'buyer', 'supplier', 'edited_by',
+        f'{REPLACEMENT_ORDER}__buyer__partner', f'{REPLACEMENT_REQUEST_ORDER}__buyer__partner',
+        f'{REPLACEMENT_REQUEST_ORDER}__sale'), pk=pk)
     form = forms.DraftForm(request.POST if request.method == 'POST' else None,
                            initial={'revision': order.revision, 'buyer': 'retail' if order.is_retail else order.buyer_id, 'price': order.price})
     if request.method == 'POST' and form.is_valid():
@@ -148,13 +163,17 @@ def order_detail(request, pk):
     from .api_views import order_context
     from .api_import import available
     source_rows=SupplierMessage.objects.filter(Q(order=order)|Q(order_links__order=order)).distinct() if available() else order.messages.all()
-    return render(request, 'digital_sales/order.html', {**order_context(order),'order': order, 'form': form,
+    sale_order = order.sale_order
+    movements = sale_order.sale.digital_movements.all() if sale_order.sale_id else BalanceMovement.objects.none()
+    if sale_order.pk != order.pk:
+        movements = movements.filter(replacement_purchase__order=order)
+    return render(request, 'digital_sales/order.html', {**order_context(order),'order': order, 'sale_order': sale_order, 'form': form,
         'balance_after_completion': (order.buyer.balance - order.price
             if order.price is not None and order.buyer_id
             and (not order.sale_id or not order.sale.is_completed and not order.sale.is_cancelled) else None),
         'sources': source_rows.defer('encrypted_payload').order_by('pk'),
         'audit': _page(request, order.audit.select_related('actor').order_by('-pk'), 'audit_page', 100),
-        'movements': order.sale.digital_movements.all() if order.sale_id else [],
+        'movements': movements,
         'asset_key': uuid.uuid4(), 'review_items': '\n'.join(f"{row['name']} | {row['cost']} | {row.get('number', '')}" for row in order.items),
         'unassigned': SupplierMessage.objects.filter(supplier=order.supplier, order__isnull=True).order_by('-pk')[:30]})
 

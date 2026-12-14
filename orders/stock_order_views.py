@@ -12,7 +12,7 @@ from price.models import ProcurementPriceList
 from .models import CustomerProcurementOrder, SupplierOrderBatch
 from .trips import can_manage_trips, _require_editable_trip
 from .stock_order_form import StockOrderCreateForm, StockOrderPriceListForm, stock_order_groups, stock_order_items
-from .stock_order_form import previous_trip_stock_quantities
+from .stock_order_form import in_transit_stock_quantities
 from .stock_order_form import stock_order_post_data
 from .views import DRAFT_SESSION_KEY
 
@@ -39,7 +39,7 @@ def stock_order_create(request, trip_pk=None):
     choice_form = StockOrderPriceListForm({"price_list": selected_id})
     if target_trip and target_trip.price_list_id:
         choice_form.fields['price_list'].queryset = choice_form.fields['price_list'].queryset.filter(pk=target_trip.price_list_id)
-    price_list, form, groups, previous_trip = None, None, [], None
+    price_list, form, groups = None, None, []
     if latest and choice_form.is_valid():
         price_list = choice_form.cleaned_data["price_list"]
         items = stock_order_items(price_list)
@@ -77,10 +77,9 @@ def stock_order_create(request, trip_pk=None):
                 request.session[DRAFT_SESSION_KEY] = {**request.session[DRAFT_SESSION_KEY],
                     'target_trip_id': target_trip.pk, 'target_trip_revision': form.cleaned_data['trip_revision']}
             return redirect("orders:preview")
-        previous_trip, previous_trip_quantities = previous_trip_stock_quantities(target_trip)
-        groups = stock_order_groups(items, form, previous_trip_quantities=previous_trip_quantities)
+        groups = stock_order_groups(items, form, in_transit_quantities=in_transit_stock_quantities())
     return render(request, "orders/stock_create.html", {
         "choice_form": choice_form, "form": form, "price_list": price_list,
         "groups": groups, "has_price_lists": latest is not None,
-        "previous_trip": previous_trip, 'target_trip': target_trip,
+        "target_trip": target_trip,
     })

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function environment(kind, initialItems = [], paymentControls = false, priceControls = null) {
+function environment(kind, initialItems = [], paymentControls = false, priceControls = null, qrPreview = null) {
   const focusLog = [];
   const autocomplete = [];
   let activeElement;
@@ -76,11 +76,18 @@ function environment(kind, initialItems = [], paymentControls = false, priceCont
   const units = field('strong', { dataset: { saleUnitsTotal: '' } });
   const commission = field('strong', { dataset: { saleCommissionTotal: '' } });
   const netTotal = field('strong', { dataset: { saleNetTotal: '' } });
+  const qrFee = field('strong', { dataset: { saleQrFee: '', saleQrSummary: '' } });
   let payment, saleType, received, receivedContainer, paymentHint, priceType;
   if (paymentControls) {
     form.dataset.paymentSelectId = 'id_payment_method';
     form.dataset.saleTypeSelectId = 'id_sale_type';
     payment = field('select', { id: 'id_payment_method', value: 'cash' });
+    if (qrPreview) {
+      field('script', { id: 'sale-qr-fee-rates', textContent: JSON.stringify(qrPreview) });
+      for (const value of Object.keys(qrPreview.rates)) {
+        const option = new Element('option'); option.value = value; payment.append(option);
+      }
+    }
     saleType = field('select', { id: 'id_sale_type', value: 'retail' });
     receivedContainer = field('div', { dataset: { cashReceivedContainer: '' } });
     received = new Element('input'); received.name = 'cash_received_amount';
@@ -106,16 +113,19 @@ function environment(kind, initialItems = [], paymentControls = false, priceCont
   }
   let scanner;
   const requests = [];
+  const barcodeSounds = [];
   let results = [];
+  let searchFails = false;
   const context = {
     document, URLSearchParams, Intl, Event: class { constructor(type) { this.type = type; } },
     window: { GameBAT: {
       attachAutocomplete: config => autocomplete.push(config),
       registerGlobalBarcodeHandler: handler => { scanner = handler; },
+      playBarcodeFeedback: found => { barcodeSounds.push(found); },
     }, alert: message => { throw new Error(message); } },
     fetch: async (url, options) => {
       requests.push({ url, options });
-      return { ok: true, json: async () => url === '/weight/'
+      return { ok: !searchFails, json: async () => url === '/weight/'
         ? { ok: true, weight_grams: 140 } : { results } };
     },
   };
@@ -135,9 +145,11 @@ function environment(kind, initialItems = [], paymentControls = false, priceCont
     assert.equal(quantity.lastScroll.inline, 'nearest');
     assert(!focusLog.some(entry => entry.element === barcode), 'Нельзя возвращаться к штрихкоду над списком');
   }
-  return { rows, autocomplete, feedback, barcode, barcodeButton, requests, focusLog, product, assertQuantityFocus,
-    form, total, units, commission, netTotal, payment, saleType, received, receivedContainer, paymentHint, priceType,
+  return { rows, autocomplete, feedback, barcode, barcodeButton, requests, barcodeSounds, focusLog, product, assertQuantityFocus,
+    form, total, units, commission, netTotal, qrFee, payment, saleType, received, receivedContainer, paymentHint, priceType,
     scan: async result => { results = Array.isArray(result) ? result : [result]; await scanner(results[0].barcodes[0]); },
+    scanBarcode: value => scanner(value),
+    failSearch: () => { searchFails = true; },
     setResults: value => { results = value; },
   };
 }
@@ -150,6 +162,7 @@ async function main() {
       assert.equal(env.rows.children.length, index);
       env.assertQuantityFocus(env.rows.children.at(-1));
     }
+    assert.deepEqual(env.barcodeSounds, Array(40).fill(true));
     if (kind === 'sale') {
       const first = env.rows.children[0];
       first.querySelector('input[name="quantity"]').value = '7';
@@ -184,9 +197,19 @@ async function main() {
     }
     const count = env.rows.children.length;
     const duplicate = env.product(50);
+    const soundsBeforeDuplicate = env.barcodeSounds.length;
     await env.scan([duplicate, { ...duplicate, id: 51 }]);
     assert.equal(env.rows.children.length, count);
     assert.match(env.feedback.textContent, /нескольких товаров/);
+    assert.equal(env.barcodeSounds.length, soundsBeforeDuplicate);
+    env.setResults([]);
+    await env.scanBarcode('0000000099');
+    assert.match(env.feedback.textContent, /не найден/);
+    assert.deepEqual(env.barcodeSounds.slice(soundsBeforeDuplicate), [false]);
+    env.failSearch();
+    await env.scanBarcode('0000000099');
+    assert.match(env.feedback.textContent, /Не удалось выполнить поиск/);
+    assert.deepEqual(env.barcodeSounds.slice(soundsBeforeDuplicate), [false]);
     const config = env.autocomplete.at(-1);
     config.onSelect(env.product(60), { exactBarcode: true });
     env.assertQuantityFocus(env.rows.children.at(-1));

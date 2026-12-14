@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import FileResponse, Http404, QueryDict
 from django.core.paginator import Paginator
-from django.db.models import Exists, IntegerField, OuterRef, Sum, Value
+from django.db.models import Exists, IntegerField, OuterRef, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -18,6 +18,7 @@ from warehouse.models import Warehouse, WarehouseTransfer
 
 from .models import BarcodeRegistry, CD, ProductImage, Tech
 from integrations.models import AvitoListingConnection
+from yandex_market.models import OfferConnection
 from .removal import BLOCK_MESSAGES, remove_product, remove_products
 from .nomenclature_forms import (
     BulkProductDeleteForm, CDCardForm, CDCreateForm, TechCardForm, TechCreateForm, barcode_formset,
@@ -41,6 +42,23 @@ NOMENCLATURE_LIST_ROUTES = {
     "cd": "nomenclature:cd_list",
     "tech": "nomenclature:tech_list",
 }
+
+
+def _with_publication_status(queryset, product_kind):
+    """Статусы снимков площадок без HTTP и отдельных запросов для каждой строки."""
+    market_links = OfferConnection.objects.filter(
+        **{f"{product_kind}_id": OuterRef("pk")}, active=True, remote_offer__archived=False,
+    )
+    return queryset.annotate(
+        avito_connected=Exists(AvitoListingConnection.objects.filter(
+            **{f"profile__{product_kind}_id": OuterRef("pk")},
+        )),
+        yandex_published=Exists(market_links.filter(remote_offer__card_status__startswith="HAS_CARD_")),
+        yandex_publication_pending=Exists(market_links.filter(
+            Q(remote_offer__card_status__in=["NO_CARD_PROCESSING", "NO_CARD_MARKET_WILL_CREATE"])
+            | Q(is_new=True, remote_offer__card_status=""),
+        )),
+    )
 
 
 @permission_required_any("catalog.view_nomenclature")
@@ -75,13 +93,8 @@ def nomenclature_list(request, product_kind=None):
         tech_items = tech_items.none()
     elif product_kind == "tech":
         cds = cds.none()
-    if avito_highlight:
-        cds = cds.annotate(avito_connected=Exists(
-            AvitoListingConnection.objects.filter(profile__cd_id=OuterRef("pk"))
-        ))
-        tech_items = tech_items.annotate(avito_connected=Exists(
-            AvitoListingConnection.objects.filter(profile__tech_id=OuterRef("pk"))
-        ))
+    cds = _with_publication_status(cds, "cd")
+    tech_items = _with_publication_status(tech_items, "tech")
     cds, tech_items = filter_product_querysets(cds, tech_items, filters)
 
     grouping = get_nomenclature_grouping(tech_items, cds)

@@ -410,6 +410,11 @@ class PriceExcelTests(TestCase):
                     source = price_list.items.get(product_kind=product_kind, **{f"{product_kind}_id": product_id})
                     self.assertEqual(sheet.cell(row, 1).font.sz, 13)
                     self.assertEqual(sheet.cell(row, 2).font.sz, 11)
+                    for column, amount in ((2, source.prepayment_price_rub), (4, source.postpayment_price_rub)):
+                        cell = sheet.cell(row, column)
+                        self.assertEqual(cell.data_type, "n")
+                        self.assertEqual(cell.number_format, "0.00")
+                        self.assertEqual(Decimal(str(cell.value)), amount)
                     self.assertTrue(sheet.cell(row, 1).alignment.wrap_text)
                     self.assertGreater(sheet.row_dimensions[row].height, 24)
                     for column in (3, 5):
@@ -420,6 +425,8 @@ class PriceExcelTests(TestCase):
                     expected.append({"price_list_item_id": source.pk, "prepayment_quantity": 2, "postpayment_quantity": 3})
                 formulas = [cell.value for row in sheet for cell in row if cell.data_type == "f"]
                 self.assertEqual(len(formulas), 7)
+                self.assertEqual([sheet.cell(row, 5).number_format for row in range(sheet.max_row - 2, sheet.max_row + 1)],
+                    ["0.00"] * 3)
                 self.assertTrue(any("SUMPRODUCT(B9:" in formula for formula in formulas))
                 imported_price, lines = import_procurement_order_xlsx(uploaded(workbook_bytes(book)), product_kind=kind)
                 self.assertEqual(imported_price.pk, price_list.pk)

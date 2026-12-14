@@ -36,6 +36,10 @@
     const saleTypeInput = form.dataset.saleTypeSelectId ? document.getElementById(form.dataset.saleTypeSelectId) : null;
     const customerInput = form.querySelector('[name="customer"]');
     const totalOutput = form.querySelector("[data-sale-intermediate-total]");
+    const qrFeeNode = document.getElementById("sale-qr-fee-rates");
+    const qrFeePreview = qrFeeNode ? JSON.parse(qrFeeNode.textContent) : null;
+    const qrFeeOutput = form.querySelector("[data-sale-qr-fee]");
+    const qrFeeRows = form.querySelectorAll("[data-sale-qr-summary]");
     const unitsOutput = form.querySelector("[data-sale-units-total]");
     const commissionOutput = form.querySelector("[data-sale-commission-total]");
     const netTotalOutput = form.querySelector("[data-sale-net-total]");
@@ -194,10 +198,14 @@
       const productCell = document.createElement("td");
       const select = document.createElement("select");
       select.required = true;
+      select.setAttribute("aria-label", "Партия товара на реализации");
+      const partnerStock = document.createElement("small");
+      partnerStock.className = "muted";
+      partnerStock.setAttribute("aria-live", "polite");
       const initialValue = value.stock_id ? `${value.product_kind}:${value.stock_id}` : "";
       const kind = document.createElement("input"); kind.type = "hidden"; kind.name = "consignment_product_type";
       const stockId = document.createElement("input"); stockId.type = "hidden"; stockId.name = "consignment_stock_id";
-      productCell.append(select, kind, stockId);
+      productCell.append(select, partnerStock, kind, stockId);
       const priceCell = document.createElement("td"); priceCell.className = "numeric readonly-money"; priceCell.dataset.unitPrice = "true";
       const discountCell = document.createElement("td"); discountCell.className = "numeric muted"; discountCell.textContent = "—";
       const quantityCell = document.createElement("td");
@@ -220,6 +228,10 @@
         kind.value = option?.dataset.kind || "";
         stockId.value = option?.dataset.stockId || "";
         row.dataset.fixedUnitPrice = option?.dataset.unitPrice || "";
+        const partnerQuantity = option?.dataset.partnerQuantity;
+        partnerStock.hidden = partnerQuantity === undefined;
+        partnerStock.textContent = partnerQuantity === undefined
+          ? "" : `Всего у партнёра на реализации: ${wholeMoney.format(partnerQuantity)} шт.`;
         recalculate();
       };
       const refreshOptions = (selectedValue = select.value) => {
@@ -230,6 +242,7 @@
           element.dataset.kind = option.kind;
           element.dataset.stockId = option.stock_id;
           element.dataset.quantity = option.quantity;
+          element.dataset.partnerQuantity = option.partner_quantity;
           element.dataset.unitPrice = option.unit_price;
           select.append(element);
         });
@@ -368,6 +381,7 @@
         note.setAttribute("aria-required", String(note.required));
         note.setAttribute("placeholder", digital ? "Обязательно: укажите, какой цифровой товар продан." : "Примечание к продаже");
       }
+      const qrRate = syncQrPaymentOptions();
       syncCashReceivedVisibility();
       syncCommissionVisibility();
       let total = 0n;
@@ -451,7 +465,11 @@
         totalCommission += commission;
         if (row.preview) row.preview.textContent = `${formatMoney(commission)} ₽`;
       });
-      if (totalOutput) totalOutput.textContent = `${formatMoney(total)} ₽`;
+      const scale = qrRate ? BigInt(qrFeePreview.scale) : 1n;
+      const qrFee = (total * BigInt(qrRate) + scale / 2n) / scale;
+      qrFeeRows.forEach(row => row.hidden = !qrRate);
+      if (qrFeeOutput) qrFeeOutput.textContent = `${formatMoney(qrFee)} ₽`;
+      if (totalOutput) totalOutput.textContent = `${formatMoney(total + qrFee)} ₽`;
       if (unitsOutput) unitsOutput.textContent = `${wholeMoney.format(totalUnits)} шт.`;
       if (commissionOutput) commissionOutput.textContent = `${formatMoney(totalCommission)} ₽`;
       if (netTotalOutput) netTotalOutput.textContent = `${formatMoney(total + extra - totalCommission)} ₽`;
@@ -515,6 +533,19 @@
       }
     }
 
+    function syncQrPaymentOptions() {
+      if (!qrFeePreview || !paymentInput) return 0;
+      const available = saleTypeInput?.value === "retail" && operationMode() === "normal";
+      for (const method of Object.keys(qrFeePreview.rates)) {
+        const option = paymentInput.querySelector(`option[value="${method}"]`);
+        if (!option) continue;
+        option.hidden = !available;
+        option.disabled = !available;
+        if (!available && paymentInput.value === method) paymentInput.value = "cash";
+      }
+      return qrFeePreview.rates[paymentInput.value] || 0;
+    }
+
     function syncCashReceivedVisibility() {
       if (!receivedContainer || !paymentInput) return;
       const immediate = ["cash", "bank_account"].includes(paymentInput.value);
@@ -525,7 +556,11 @@
       if (hint) hint.textContent = paymentInput.value === 'partner_debt'
         ? "Продажа будет завершена, её стоимость увеличит долг партнёра. В кассу поступит 0 ₽."
         : paymentInput.value === 'prepayment_account'
-        ? "Продажа будет завершена и оплачена со счёта предоплаты партнёра. Новые деньги в кассу не поступают."
+        ? form.dataset.tripPrepaymentDeferred === 'true'
+          ? "Стоимость продажи спишется со счёта предоплаты при общей финализации рейса. До этого продажа останется неоплаченной."
+          : "Продажа будет завершена и оплачена со счёта предоплаты партнёра. Новые деньги в кассу не поступают."
+        : qrFeePreview?.rates[paymentInput.value]
+        ? "Продажа будет завершена. Доплата за QR включает комиссию и налог 6%."
         : immediate
         ? "Продажа будет сразу завершена."
         : "Продажа создаётся неоплаченной. Полученную сумму укажите при подтверждении оплаты. Завершение — после доставки и оплаты.";
@@ -674,20 +709,18 @@
         onSelect: (result, metadata = {}) => {
           row.documentDraftValue = result ? {unit_cost: result.cost, cusa_ppsa_code: result.cusa_ppsa_code} : {};
           if (tripEditable && result?.type === 'system') {
-            if (metadata.exactBarcode) void window.GameBAT.playBarcodeFeedback?.(false);
             type.value = ''; id.value = ''; search.value = '';
             window.alert('Добавьте товар из номенклатуры.'); return;
           }
           if (result?.type === "system") {
-            if (!allowMode(result.system_kind || result.id, row)) { type.value = ""; id.value = ""; search.value = ""; if (metadata.exactBarcode) void window.GameBAT.playBarcodeFeedback?.(false); return; }
+            if (!allowMode(result.system_kind || result.id, row)) { type.value = ""; id.value = ""; search.value = ""; return; }
             row.remove();
             [...body.querySelectorAll("tr")].filter(candidate => !rowMode(candidate)).forEach(candidate => candidate.remove());
             const special = addCustomLine({system_kind: result.system_kind || result.id});
             special?.querySelector('input[name="custom_unit_cost"]')?.focus();
-            if (metadata.exactBarcode) void window.GameBAT.playBarcodeFeedback?.(true);
             return;
           }
-          if (result && !allowMode("normal", row)) { type.value = ""; id.value = ""; search.value = ""; if (metadata.exactBarcode) void window.GameBAT.playBarcodeFeedback?.(false); return; }
+          if (result && !allowMode("normal", row)) { type.value = ""; id.value = ""; search.value = ""; return; }
           fullName.textContent = result?.label || "";
           codesCell.textContent = result?.cusa_ppsa_code || "—";
           itemId.value = "";
@@ -717,7 +750,6 @@
               barcodeFeedback.textContent = `Добавлено: ${result.label}`;
             }
             focusBarcodeQuantity(quantity);
-            void window.GameBAT.playBarcodeFeedback?.(true);
           }
         },
       });
@@ -784,7 +816,6 @@
       }
       const selectedWarehouse = warehouseInput ? warehouseInput.value : form.dataset.warehouseId;
       if (!selectedWarehouse) {
-        void window.GameBAT.playBarcodeFeedback?.(false);
         barcodeFeedback.textContent = "Сначала выберите склад.";
         barcodeFeedback.classList.add("error-text");
         return;
@@ -808,6 +839,7 @@
             (value) => String(value || "").trim() === barcode,
           ),
         );
+        if (exactMatches.length <= 1) void window.GameBAT.playBarcodeFeedback?.(exactMatches.length === 1);
         if (exactMatches.length === 0) throw new Error("Товар с таким штрихкодом не найден.");
         if (exactMatches.length > 1) {
           throw new Error("Этот штрихкод указан у нескольких товаров. Выберите товар через обычный поиск.");
@@ -818,9 +850,7 @@
         barcodeInput.value = "";
         barcodeFeedback.textContent = `Добавлено: ${result.label}`;
         focusBarcodeQuantity(quantity);
-        void window.GameBAT.playBarcodeFeedback?.(true);
       } catch (error) {
-        void window.GameBAT.playBarcodeFeedback?.(false);
         barcodeFeedback.textContent = error.message;
         barcodeFeedback.classList.add("error-text");
       }

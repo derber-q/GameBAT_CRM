@@ -21,21 +21,21 @@ from decimal import Decimal
 
 class StockOrderFormBrowserChecks(StaticLiveServerTestCase):
     @patch.dict(os.environ, {"DJANGO_ALLOW_ASYNC_UNSAFE": "true"})
-    def test_trip_button_previous_quantities_and_assignment_on_two_widths(self):
+    def test_trip_button_in_transit_quantities_and_assignment_on_two_widths(self):
         create_stock_form_fixture(self)
         other=Supplier.objects.create(name='Без предложения',letter='B',priority=2,phone_1='2')
         self.client.force_login(self.user)
         old = create_customer_procurement_order(actor=self.user, price_list_id=self.price.pk,
             recipient='Склад прошлого рейса', comment='', purpose='stock', lines=[{
                 'price_list_item_id': self.cd_source.pk, 'prepayment_quantity': 7, 'postpayment_quantity': 0}])
-        previous = create_trip(actor=self.user, order_ids=[old.pk], creation_key=uuid4())
+        create_trip(actor=self.user, order_ids=[old.pk], creation_key=uuid4())
         target = create_trip(actor=self.user, order_ids=[], creation_key=uuid4(), allow_empty=True)
         url = reverse('orders:trip_stock_create', args=[target.pk])
         output = Path(settings.BASE_DIR) / 'outputs/stock-order-form-browser'
         output.mkdir(parents=True, exist_ok=True)
         with sync_playwright() as pw, closing(connections['default']):
             browser = pw.chromium.launch()
-            for width in (1280, 390):
+            for existing_count, width in enumerate((1280, 390)):
                 context = browser.new_context(viewport={'width': width, 'height': 900})
                 context.add_cookies([{'name': settings.SESSION_COOKIE_NAME,
                     'value': self.client.cookies[settings.SESSION_COOKIE_NAME].value, 'url': self.live_server_url}])
@@ -50,10 +50,10 @@ class StockOrderFormBrowserChecks(StaticLiveServerTestCase):
                 button.hover()
                 page.screenshot(path=str(output / f'trip-list-{width}.png'), full_page=True)
                 button.click()
-                expect(page.locator('[data-stock-order-previous-trip]')).to_contain_text(f'№{previous.pk}')
+                expect(page.locator('[data-stock-order-in-transit]')).to_contain_text('всех рейсов')
                 cd = page.locator(f'[name="quantity_{self.cd_source.pk}"]')
                 expect(page.locator('[data-stock-order-row]').filter(has=cd).locator(
-                    '[data-stock-order-previous-quantity]')).to_have_text('7')
+                    '[data-stock-order-in-transit-quantity]')).to_have_text(str(7 + existing_count))
                 cd.fill('1')
                 row=page.locator('[data-stock-order-row]').filter(has=cd)
                 row.locator('[data-stock-supplier]').select_option(str(other.pk))
@@ -92,7 +92,7 @@ class StockOrderFormBrowserChecks(StaticLiveServerTestCase):
                 'price_list_item_id': source.pk, 'prepayment_quantity': quantity, 'postpayment_quantity': 0,
             } for source, quantity in ((self.cd_source, cd_quantity), (self.tech_source, tech_quantity))])
             for purpose, cd_quantity, tech_quantity in (('stock', 5, 3), ('customer', 99, 88))]
-        previous_trip = create_trip(actor=self.user, order_ids=[order.pk for order in previous_orders], creation_key=uuid4())
+        create_trip(actor=self.user, order_ids=[order.pk for order in previous_orders], creation_key=uuid4())
         output = Path(settings.BASE_DIR) / "outputs/stock-order-form-browser"
         output.mkdir(parents=True, exist_ok=True)
         with sync_playwright() as pw, closing(connections["default"]):
@@ -115,11 +115,11 @@ class StockOrderFormBrowserChecks(StaticLiveServerTestCase):
                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
                 cd = page.locator(f'[name="quantity_{self.cd_source.pk}"]')
                 tech = page.locator(f'[name="quantity_{self.tech_source.pk}"]')
-                expect(page.locator('[data-stock-order-previous-trip]')).to_contain_text(f'№{previous_trip.pk}')
+                expect(page.locator('[data-stock-order-in-transit]')).to_contain_text('всех рейсов')
                 expect(page.locator('[data-stock-order-row]').filter(has=cd).locator(
-                    '[data-stock-order-previous-quantity]')).to_have_text('5')
+                    '[data-stock-order-in-transit-quantity]')).to_have_text('5')
                 expect(page.locator('[data-stock-order-row]').filter(has=tech).locator(
-                    '[data-stock-order-previous-quantity]')).to_have_text('3')
+                    '[data-stock-order-in-transit-quantity]')).to_have_text('3')
                 cd.fill("3")
                 tech.fill("2")
                 expect(page.locator("[data-stock-order-total]")).to_have_text("12 470,75")

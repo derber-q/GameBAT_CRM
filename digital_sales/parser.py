@@ -81,7 +81,7 @@ def looks_like_order(text):
 def fulfilled_order(text):
     """Номер и положительный статус должны быть в одном служебном заголовке.
 
-    У поставщика есть два формата: «Ваш заказ #N» и «@покупатель | #N готов».
+    Поддерживаются полный заголовок, короткий статус и короткая выдача с суммой.
     Отдельный ✅, цитата или вопрос о готовности не подтверждают выполнение.
     """
     prefix = r'^(?P<decoration>[^\w\n]*)(?:@[\w]{1,64}\s*\|\s*)?'
@@ -98,10 +98,14 @@ def fulfilled_order(text):
             continue
         status = match['status'].strip()
         explicit = re.fullmatch(positive, status, re.I)
+        checkmark = any(char in line for char in '✅✔☑')
         # Прежний заголовок выдачи содержал сумму вместо слова «готов».
         legacy_suffix = re.fullmatch(decoration, status) or re.fullmatch(r'\|\s*' + MONEY + decoration, status, re.I)
-        marked = (legacy and legacy_suffix
-                  and any(char in line for char in '✅✔☑'))
+        marked = legacy and legacy_suffix and checkmark
+        compact_total = re.fullmatch(r'\|\s*' + MONEY + decoration + r'\|\s*Показать' + decoration, status, re.I)
+        if not legacy and compact_total and checkmark:
+            return {'numbers': [match['number']], 'group_count': int(match['extra'] or 0) + 1,
+                    'goods_total': str(money(compact_total[1]))}
         if explicit or marked:
             return {'numbers': [match['number']], 'group_count': int(match['extra'] or 0) + 1}
     return None

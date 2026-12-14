@@ -1,0 +1,23 @@
+{% load static %}
+<td class="nomenclature-publications">
+  <span class="publication-badges">
+    {% if product.yandex_published %}
+      <span class="publication-badge" role="img" tabindex="0" aria-label="Яндекс Маркет: карточка создана" title="Яндекс Маркет: карточка создана">
+        <img src="{% static 'img/yandex-market.png' %}" width="22" height="22" alt="" aria-hidden="true" loading="lazy">
+      </span>
+    {% elif product.yandex_publication_pending %}
+      <span class="publication-badge publication-badge-pending" role="img" tabindex="0" aria-label="Яндекс Маркет: карточка создаётся" title="Яндекс Маркет: карточка создаётся">
+        <img src="{% static 'img/yandex-market.png' %}" width="22" height="22" alt="" aria-hidden="true" loading="lazy">
+        <span class="publication-pending-mark" aria-hidden="true">…</span>
+      </span>
+    {% endif %}
+    {% if product.avito_connected %}
+      <span class="publication-badge" role="img" tabindex="0" aria-label="Авито: связано с объявлением" title="Авито: связано с объявлением">
+        <img src="{% static 'img/avito.ico' %}" width="22" height="22" alt="" aria-hidden="true" loading="lazy">
+      </span>
+    {% endif %}
+    {% if not product.yandex_published and not product.yandex_publication_pending and not product.avito_connected %}
+      <span class="muted" aria-label="Нет подтверждённых публикаций">—</span>
+    {% endif %}
+  </span>
+</td>

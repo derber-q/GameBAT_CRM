@@ -36,6 +36,8 @@ class CustomerRequest(models.Model):
     sending_at=models.DateTimeField(null=True)
     approved_by=models.ForeignKey(settings.AUTH_USER_MODEL,null=True,on_delete=models.PROTECT,related_name='+')
     digital_order=models.OneToOneField('digital_sales.DigitalOrder',null=True,on_delete=models.PROTECT,related_name='customer_request')
+    replacement_order=models.OneToOneField('digital_sales.DigitalOrder',null=True,blank=True,
+        on_delete=models.PROTECT,related_name='replacement_request')
     match_method=models.CharField(max_length=16,blank=True)
     order_revision=models.PositiveIntegerField(null=True)
     encrypted_result=models.TextField(blank=True)

@@ -439,10 +439,7 @@
       endpoint: form.dataset.autocompleteUrl,
       warehouseInput: warehouse,
       searchContext: form.dataset.searchContext,
-      onSelect: (result, metadata = {}) => {
-        selectProduct(result, metadata);
-        if (result && metadata.exactBarcode) void window.GameBAT.playBarcodeFeedback?.(true);
-      },
+      onSelect: selectProduct,
     });
     if (value.product_id && !fixedComposition) {
       const initialProduct = {
@@ -476,6 +473,7 @@
       const matches = payload.results.filter((result) => (result.barcodes || [result.barcode]).some(
         (value) => String(value || "").trim() === barcode,
       ));
+      if (matches.length <= 1) void window.GameBAT.playBarcodeFeedback?.(matches.length === 1);
       if (!matches.length) throw new Error("Товар с таким штрихкодом не найден.");
       if (matches.length > 1) throw new Error("Этот штрихкод указан у нескольких товаров. Выберите товар через обычный поиск.");
       let row = [...lines.querySelectorAll("tr")].find((candidate) => (
@@ -485,9 +483,7 @@
       if (!row) row = addProductLine({ label: matches[0].label });
       row.selectSupplyProduct(matches[0]);
       barcodeFeedback.textContent = `Добавлено: ${matches[0].label}`;
-      void window.GameBAT.playBarcodeFeedback?.(true);
     } catch (error) {
-      void window.GameBAT.playBarcodeFeedback?.(false);
       barcodeFeedback.textContent = error.message;
       barcodeFeedback.classList.add("error-text");
     }

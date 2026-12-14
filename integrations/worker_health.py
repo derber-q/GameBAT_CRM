@@ -1,14 +1,28 @@
 """Готовность подтверждает рабочий цикл текущего процесса, а не его heartbeat-поток."""
 from datetime import timedelta
-from .worker_runtime import STALE_SECONDS
+from .worker_runtime import STALE_SECONDS, TELEGRAM_SERVICES
 
-DEADLINES = {'telegram_staff': 120, 'telegram_digital': 180, 'telegram_opt': 180,
+# Два ограниченных HTTP-запроса чтения и максимальная пауза восстановления
+# укладываются в три минуты; heartbeat не должен завершать живое переподключение.
+DEADLINES = {'telegram_staff': 180, 'telegram_digital': 180, 'telegram_opt': 180,
              'avito': 600, 'yandex': 600, 'google': 600, 'print': 600, 'digital_prices': 900}
 BLOCKED_ERRORS = frozenset(('unauthorized', 'wrong_bot', 'webhook', 'conflict', 'configuration'))
+TELEGRAM_RECONNECT_GRACE_SECONDS = 300
+TELEGRAM_TRANSPORT_ERRORS = frozenset(('network', 'timeout', 'rate_limited', 'refused', 'invalid_response'))
 
 
 def fresh(at, now, seconds):
     return at is not None and timedelta(0) <= now - at <= timedelta(seconds=seconds)
+
+
+def telegram_reconnecting(process, code, status, error, now):
+    """Тихое окно от последнего успеха, а не от перезагрузки страницы/новой ошибки."""
+    if code not in TELEGRAM_SERVICES or process is None or status not in ('degraded', 'recovering'):
+        return False
+    if error and error not in TELEGRAM_TRANSPORT_ERRORS:
+        return False
+    last_success = process.verified_at or process.started_at
+    return bool(last_success and timedelta(0) <= now - last_success < timedelta(seconds=TELEGRAM_RECONNECT_GRACE_SECONDS))
 
 
 def process_health(process, code, now):

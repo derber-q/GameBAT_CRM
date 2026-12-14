@@ -193,15 +193,14 @@ class StockOrderFormTests(TestCase):
         self.assertEqual(rows[1]["stock"], 5)
         self.assertEqual(rows[1]["current_cost"], Decimal("111.25"))
         self.assertEqual(rows[1]["item"].stock_unit_cost, Decimal("2050.25"))
-        self.assertIsNone(response.context['previous_trip'])
-        self.assertEqual([row['previous_trip_quantity'] for row in rows], [0, 0])
-        self.assertContains(response, 'На склад в предыдущем рейсе')
+        self.assertEqual([row['in_transit_quantity'] for row in rows], [0, 0])
+        self.assertContains(response, 'На склад в пути')
         self.assertContains(response, 'css/stock-order-form.css?v=20261126-1')
         self.assertContains(response, 'js/stock-order-form.js?v=20261126-1')
         self.assertContains(response, 'data-unit-kopecks="205025"')
         self.assertContains(response, reverse("orders:upload"))
 
-    def test_previous_trip_counts_only_stock_orders_across_versions_and_supplier_transfers(self):
+    def test_in_transit_counts_only_stock_orders_across_versions_and_supplier_transfers(self):
         old = self.order('stock', 50, 40)
         create_trip(actor=self.user, order_ids=[old.pk], creation_key=uuid4())
         customer = self.order('customer', 100, 90)
@@ -218,10 +217,9 @@ class StockOrderFormTests(TestCase):
             price_supplier_id=self.supplier.pk)
         with CaptureQueriesContext(connection) as queries:
             response = self.client.get(self.url, {'price_list': self.price.pk})
-        self.assertEqual(response.context['previous_trip'].pk, trip.pk)
         rows = {row['item'].product_kind: row for group in response.context['groups'] for row in group['rows']}
-        self.assertEqual(rows['cd']['previous_trip_quantity'], 5)
-        self.assertEqual(rows['tech']['previous_trip_quantity'], 3)
+        self.assertEqual(rows['cd']['in_transit_quantity'], 55)
+        self.assertEqual(rows['tech']['in_transit_quantity'], 43)
         self.assertEqual(sum('FROM "orders_customerprocurementorderitem"' in query['sql'] for query in queries), 1)
         self.assertFalse(any(query['sql'].lstrip().upper().startswith(('INSERT ', 'UPDATE ', 'DELETE '))
             for query in queries))
@@ -229,28 +227,26 @@ class StockOrderFormTests(TestCase):
             exchange_rate_usdt_rub=100, delivery_general_usdt_per_kg=0,
             delivery_devices_usdt_per_kg=0, delivery_storage_usdt_per_kg=0, delivery_cd_rub=0)
         response = self.client.get(self.url, {'price_list': newer.pk})
-        self.assertEqual(response.context['previous_trip'].pk, trip.pk)
         rows = {row['item'].product_kind: row for group in response.context['groups'] for row in group['rows']}
-        self.assertEqual((rows['cd']['previous_trip_quantity'], rows['tech']['previous_trip_quantity']), (5, 3))
+        self.assertEqual((rows['cd']['in_transit_quantity'], rows['tech']['in_transit_quantity']), (55, 43))
         for supplier_line in trip.lines.filter(cd=self.cd).order_by('pk'):
             trip.refresh_from_db()
             change_trip_line(actor=self.user, batch_id=trip.pk, line_id=supplier_line.pk,
                 revision=trip.revision, quantity=0, action='adjust')
         response = self.client.get(self.url)
         rows = {row['item'].product_kind: row for group in response.context['groups'] for row in group['rows']}
-        self.assertEqual((rows['cd']['previous_trip_quantity'], rows['tech']['previous_trip_quantity']), (0, 3))
+        self.assertEqual((rows['cd']['in_transit_quantity'], rows['tech']['in_transit_quantity']), (50, 43))
 
-    def test_latest_customer_only_trip_does_not_fall_back_to_older_stock_trip(self):
+    def test_latest_customer_only_trip_does_not_hide_older_stock_trip(self):
         stock = self.order('stock', 20)
         create_trip(actor=self.user, order_ids=[stock.pk], creation_key=uuid4())
         customer = self.order('customer', 99)
-        latest = create_trip(actor=self.user, order_ids=[customer.pk], creation_key=uuid4())
+        create_trip(actor=self.user, order_ids=[customer.pk], creation_key=uuid4())
         response = self.client.get(self.url)
-        self.assertEqual(response.context['previous_trip'].pk, latest.pk)
-        self.assertTrue(all(row['previous_trip_quantity'] == 0
-            for group in response.context['groups'] for row in group['rows']))
+        rows = {row['item'].product_kind: row for group in response.context['groups'] for row in group['rows']}
+        self.assertEqual((rows['cd']['in_transit_quantity'], rows['tech']['in_transit_quantity']), (20, 0))
 
-    def test_previous_trip_uses_current_arrival_quantities_instead_of_order_plan(self):
+    def test_in_transit_excludes_arrived_trip_even_before_finalization(self):
         from .arrival import confirm_arrival, reduce_received
         first, second = self.order('stock', 5, 3), self.order('stock', 4, 2)
         customer = self.order('customer', 50, 40)
@@ -264,9 +260,8 @@ class StockOrderFormTests(TestCase):
         with CaptureQueriesContext(connection) as queries:
             response = self.client.get(reverse('orders:trip_stock_create',args=[target.pk]))
         self.assertEqual(response.status_code,200)
-        self.assertEqual(response.context['previous_trip'].pk,trip.pk)
         rows = {row['item'].product_kind:row for group in response.context['groups'] for row in group['rows']}
-        self.assertEqual((rows['cd']['previous_trip_quantity'],rows['tech']['previous_trip_quantity']),(6,2))
+        self.assertEqual((rows['cd']['in_transit_quantity'],rows['tech']['in_transit_quantity']),(0,0))
         self.assertFalse(any(query['sql'].lstrip().upper().startswith(('INSERT ','UPDATE ','DELETE '))
             for query in queries))
         # Подсказка не переписывает исходный план, снимки и складские остатки.
@@ -284,10 +279,10 @@ class StockOrderFormTests(TestCase):
         reduce_received(actor=self.user,arrival_id=arrival.pk,order_id=stock.pk,
             quantities={row.pk:0 for row in arrival.rows.filter(order=stock)},expected_revision=arrival.revision)
         response = self.client.get(self.url)
-        self.assertTrue(all(row['previous_trip_quantity']==0
+        self.assertTrue(all(row['in_transit_quantity']==0
             for group in response.context['groups'] for row in group['rows']))
 
-    def test_cancelled_arrival_is_ignored_and_new_arrival_replaces_its_quantities(self):
+    def test_cancelled_arrival_returns_trip_to_in_transit_until_reconfirmed(self):
         from .arrival import confirm_arrival, reduce_received, unconfirm_arrival
         stock = self.order('stock',5,3)
         trip = create_trip(actor=self.user,order_ids=[stock.pk],creation_key=uuid4())
@@ -297,30 +292,30 @@ class StockOrderFormTests(TestCase):
                 usdt_aed='4',usdt_rub='80',actual_delivery='0')
         def quantities():
             response=self.client.get(self.url)
-            return {row['item'].product_kind:row['previous_trip_quantity']
+            return {row['item'].product_kind:row['in_transit_quantity']
                     for group in response.context['groups'] for row in group['rows']}
         arrival=arrive()
         arrival=reduce_received(actor=self.user,arrival_id=arrival.pk,order_id=stock.pk,
             quantities={row.pk:1 for row in arrival.rows.all()},expected_revision=arrival.revision)
-        self.assertEqual(quantities(),{'cd':1,'tech':1})
+        self.assertEqual(quantities(),{'cd':0,'tech':0})
         unconfirm_arrival(actor=self.user,arrival_id=arrival.pk,expected_revision=arrival.revision)
         self.assertEqual(quantities(),{'cd':5,'tech':3})
         replacement=arrive()
         reduce_received(actor=self.user,arrival_id=replacement.pk,order_id=stock.pk,
             quantities={row.pk:2 for row in replacement.rows.all()},expected_revision=replacement.revision)
-        self.assertEqual(quantities(),{'cd':2,'tech':2})
+        self.assertEqual(quantities(),{'cd':0,'tech':0})
 
-    def test_trip_form_uses_preceding_trip_and_creates_order_in_selected_trip(self):
+    def test_trip_form_counts_earlier_and_later_trips_and_creates_order_in_selected_trip(self):
         old = self.order('stock', 7, 4)
-        previous = create_trip(actor=self.user, order_ids=[old.pk], creation_key=uuid4())
+        create_trip(actor=self.user, order_ids=[old.pk], creation_key=uuid4())
         target = create_trip(actor=self.user, order_ids=[], creation_key=uuid4(), allow_empty=True)
-        create_trip(actor=self.user, order_ids=[], creation_key=uuid4(), allow_empty=True)
+        newer = self.order('stock', 6)
+        create_trip(actor=self.user, order_ids=[newer.pk], creation_key=uuid4())
         url = reverse('orders:trip_stock_create', args=[target.pk])
         response = self.client.get(url)
-        self.assertEqual(response.context['previous_trip'].pk, previous.pk)
         self.assertEqual(response.context['target_trip'].pk, target.pk)
         rows = {row['item'].product_kind: row for group in response.context['groups'] for row in group['rows']}
-        self.assertEqual(rows['cd']['previous_trip_quantity'], 7)
+        self.assertEqual(rows['cd']['in_transit_quantity'], 13)
         self.assertContains(self.client.get(reverse('orders:list')), url)
         self.assertContains(self.client.get(reverse('orders:trip_detail', args=[target.pk])), url)
         response = self.client.post(url, self.data(trip_revision=target.revision))
@@ -338,12 +333,13 @@ class StockOrderFormTests(TestCase):
         self.assertEqual(CashTransaction.objects.count(), 0)
         self.assertEqual(Supply.objects.count(), 0)
 
-    def test_trip_form_first_trip_has_no_previous_and_restricts_price_list(self):
+    def test_trip_form_counts_existing_stock_order_in_target_and_restricts_price_list(self):
         order = self.order('stock', 2)
         target = create_trip(actor=self.user, order_ids=[order.pk], creation_key=uuid4())
         url = reverse('orders:trip_stock_create', args=[target.pk])
         response = self.client.get(url)
-        self.assertIsNone(response.context['previous_trip'])
+        rows = {row['item'].product_kind: row for group in response.context['groups'] for row in group['rows']}
+        self.assertEqual(rows['cd']['in_transit_quantity'], 2)
         self.assertEqual(response.context['price_list'].pk, self.price.pk)
         self.assertEqual(list(response.context['choice_form'].fields['price_list'].queryset), [self.price])
         response = self.client.post(url, self.data(price_list=999999, trip_revision=target.revision))

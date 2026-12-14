@@ -105,7 +105,7 @@ def fund_prepayment(*, actor, creditor_id, warehouse_id, amount, operation_key,
         operation_key=key, comment=comment)
 
 
-def validate_prepayment_sale(*, actor, partner, sale_type, operation, total, received=None):
+def validate_prepayment_sale(*, actor, partner, sale_type, operation, total, received=None, check_balance=True):
     from sales.models import Sale
     if (sale_type != Sale.SaleType.WHOLESALE or partner is None or partner.is_archived or
             operation not in (Sale.OperationKind.NORMAL, Sale.OperationKind.DIGITAL_PRODUCT)):
@@ -113,7 +113,7 @@ def validate_prepayment_sale(*, actor, partner, sale_type, operation, total, rec
     if received not in (None, "") and _debt(received) != 0:
         raise ValidationError("При оплате со счёта предоплаты новые деньги от покупателя не поступают.")
     creditor = _account(actor, partner.creditor_id)
-    if total <= 0 or creditor.prepayment_balance < total:
+    if total <= 0 or (check_balance and creditor.prepayment_balance < total):
         raise ValidationError(f"Недостаточно предоплаты. Доступно: {creditor.prepayment_balance:.2f} ₽.")
     return creditor
 

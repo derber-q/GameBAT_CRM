@@ -17,6 +17,7 @@ from .queue import enqueue
 from .services import refresh_catalog, refresh_trade_snapshots, sync_product, sync_price_stock_batch, connections_with_stock
 
 RETRY_DELAYS = (60, 180, 300, 900, 1800)
+PERIODIC_INTERVALS = {"reconcile": 900, "returns": 300}
 
 
 def reconcile_orders(integration, client):
@@ -107,6 +108,8 @@ def process(job):
         refresh_catalog(integration, client=client)
     elif job.kind == "reconcile":
         reconcile(integration, client)
+    elif job.kind == "returns":
+        reconcile_returns(integration, client)
     elif job.kind == "product":
         sync_product(payload["connection_id"], client=client, force=payload.get("force", False))
     elif job.kind == "products":
@@ -155,9 +158,14 @@ def ensure_periodic_jobs():
     now = timezone.now()
     SyncJob.objects.filter(state="running", updated_at__lt=now - timedelta(minutes=20)).update(state="pending", lease=None, run_after=now)
     for integration in Integration.objects.filter(enabled=True):
-        SyncJob.objects.get_or_create(key=f"ym:{integration.pk}:periodic", defaults={"integration": integration, "kind": "reconcile"})
-        # Восстановление периодической задачи, остановленной предыдущей версией worker.
-        SyncJob.objects.filter(key=f"ym:{integration.pk}:periodic", state="error", run_after__lte=now).update(
+        periodic_jobs = (
+            (f"ym:{integration.pk}:periodic", "reconcile"),
+            (f"ym:{integration.pk}:returns:periodic", "returns"),
+        )
+        for key, kind in periodic_jobs:
+            SyncJob.objects.get_or_create(key=key, defaults={"integration": integration, "kind": kind})
+        # Возобновляем периодические задачи после исправления постоянной ошибки.
+        SyncJob.objects.filter(key__in=[key for key, _ in periodic_jobs], state="error", run_after__lte=now).update(
             state="pending", lease=None, updated_at=now,
         )
         # Восстановление inbox, если процесс завершился между commit и callback очереди.
@@ -209,10 +217,11 @@ def process_one_job():
     if changed:
         selector.update(state="pending", lease=None, attempts=0, last_error="", updated_at=timezone.now())
     elif retry or periodic:
+        interval = PERIODIC_INTERVALS.get(job.kind, PERIODIC_INTERVALS["reconcile"])
         if periodic and error and not retry:
-            delay = 900
+            delay = interval
         selector.update(state="pending", lease=None, attempts=F("attempts") + 1 if error else 0, last_error=error,
-                        run_after=timezone.now() + timedelta(seconds=delay if error else 900), updated_at=timezone.now())
+                        run_after=timezone.now() + timedelta(seconds=delay if error else interval), updated_at=timezone.now())
     else:
         selector.update(state="error" if error else "done", lease=None, last_error=error, updated_at=timezone.now())
     if error:

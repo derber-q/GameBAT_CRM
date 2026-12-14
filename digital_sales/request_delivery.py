@@ -58,7 +58,8 @@ def recover(owner):
 
 
 def delivery_status(request):
-    rows=list(CustomerRequestMessage.objects.filter(request=request,kind__in=['customer_result','customer_receipt']).values_list('state',flat=True))
+    rows=list(CustomerRequestMessage.objects.filter(request=request,kind__in=['customer_result','customer_receipt'])
+        .exclude(state='superseded').values_list('state',flat=True))
     if rows and all(state=='sent' for state in rows): status='delivered'
     elif 'uncertain' in rows: status='delivery_uncertain'
     elif 'error' in rows: status='delivery_error'
@@ -68,6 +69,9 @@ def delivery_status(request):
         request.result_status=status; request.revision+=1; request.save(update_fields=['result_status','revision','updated_at'])
         service.notify_staff(request)
     service.finish_staff_flow(request)
+    if status != 'delivery_uncertain':
+        from .request_replacement import observe_replacement
+        observe_replacement(request)
 
 
 def ensure_menus():
@@ -153,6 +157,10 @@ def validate(row):
             order=row.request.digital_order
             if row.request.state!='completed' or not order.sale_id or not order.sale.is_completed or order.sale.is_cancelled:
                 raise ValidationError('sale_not_completed')
+            if row.kind == 'customer_result':
+                from .request_replacement import alternatives
+                if alternatives(row.request).exists():
+                    raise ValidationError('supplier_replacement_pending')
 
 
 @transaction.atomic

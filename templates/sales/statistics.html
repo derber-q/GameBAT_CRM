@@ -62,6 +62,8 @@
     <div class="panel"><span>Фактическая выручка</span><strong>{{ report.totals.actual_revenue|floatformat:2 }} ₽</strong></div>
     <div class="panel"><span>Стоимость товаров</span><strong>{{ report.totals.goods_total|floatformat:2 }} ₽</strong></div>
     <div class="panel"><span>Комиссия Avito</span><strong>{{ report.totals.commission|floatformat:2 }} ₽</strong></div>
+    {% if report.totals.qr_fee %}<div class="panel"><span>Доплата за QR-оплату</span><strong>{{ report.totals.qr_fee|floatformat:2 }} ₽</strong></div>{% endif %}
+    {% if report.totals.payment_commission %}<div class="panel"><span>Комиссия СБП за цифровую розницу</span><strong>{{ report.totals.payment_commission|floatformat:2 }} ₽</strong></div>{% endif %}
     <div class="panel"><span>Себестоимость и расходы</span><strong>{% if report.totals.cost is None %}Недоступна{% else %}{{ report.totals.cost|floatformat:2 }} ₽{% endif %}</strong></div>
     <div class="panel"><span>Чистая прибыль, ₽</span><strong>{% if report.totals.profit is None %}Недоступна{% else %}{{ report.totals.profit|floatformat:2 }} ₽{% endif %}</strong></div>
     <div class="panel"><span>Маржа %</span><strong>{% if report.totals.margin is None %}—{% else %}{{ report.totals.margin|floatformat:2 }}%{% endif %}</strong></div>
@@ -114,6 +116,8 @@
             <div class="stats-metric"><span>Стоимость товаров</span><strong>{{ row.goods_total|floatformat:2 }} ₽</strong></div>
             <div class="stats-metric"><span>Переплата</span><strong>{{ row.overpayment|floatformat:2 }} ₽</strong></div>
             <div class="stats-metric"><span>Комиссия Avito</span><strong>{{ row.commission|floatformat:2 }} ₽</strong></div>
+            {% if row.sale.qr_fee_amount %}<div class="stats-metric"><span>Доплата за QR-оплату</span><strong>{{ row.sale.qr_fee_amount|floatformat:2 }} ₽</strong></div>{% endif %}
+            {% if row.payment_commission %}<div class="stats-metric"><span>Комиссия СБП</span><strong>{{ row.payment_commission|floatformat:2 }} ₽</strong></div>{% endif %}
             <div class="stats-metric"><span>Маржа %</span><strong>{{ row.margin|default_if_none:"—" }}</strong></div>
             <div class="stats-metric"><span>Наценка %</span><strong>{{ row.markup|default_if_none:"—" }}</strong></div>
             <div class="stats-metric"><span>Единиц / позиций</span><strong>{{ row.units }} / {{ row.positions }}</strong></div>
@@ -129,6 +133,7 @@
                   <div class="stats-metric"><span>Цена / ед.</span><strong>{{ line.unit_price|floatformat:2 }} ₽</strong></div>
                   <div class="stats-metric"><span>Выручка</span><strong>{{ line.revenue|floatformat:2 }} ₽</strong></div>
                   <div class="stats-metric"><span>Комиссия Avito</span><strong>{{ line.commission|floatformat:2 }} ₽</strong></div>
+                  {% if line.payment_commission %}<div class="stats-metric"><span>Комиссия СБП</span><strong>{{ line.payment_commission|floatformat:2 }} ₽</strong></div>{% endif %}
                   <div class="stats-metric"><span>После комиссии</span><strong>{{ line.net_revenue|floatformat:2 }} ₽</strong></div>
                   <div class="stats-metric"><span>Себестоимость / ед.</span><strong>{% if line.unit_cost is None %}Недоступна{% else %}{{ line.unit_cost|floatformat:2 }} ₽{% endif %}</strong></div>
                   <div class="stats-metric"><span>Себестоимость</span><strong>{% if line.cost is None %}—{% else %}{{ line.cost|floatformat:2 }} ₽{% endif %}</strong></div>

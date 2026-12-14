@@ -149,7 +149,8 @@ class SyncRecoveryTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.state, "pending")
         with patch("yandex_market.tasks.process", side_effect=MarketError("Не найден", "ORDER_NOT_FOUND")):
-            process_one_job()
+            self.assertTrue(process_one_job())  # Отдельный опрос возвратов.
+            self.assertTrue(process_one_job())  # Общая сверка.
         job.refresh_from_db()
         self.assertEqual(job.state, "pending")
         self.assertGreater(job.run_after, timezone.now() + timedelta(minutes=14))
@@ -170,7 +171,8 @@ class SyncRecoveryTests(TestCase):
             return []
         client.pages.side_effect = pages
         with patch("yandex_market.tasks.YandexMarketClient", return_value=client):
-            process_one_job()
+            self.assertTrue(process_one_job())  # Отдельный опрос возвратов.
+            self.assertTrue(process_one_job())  # Общая сверка.
         self.integration.refresh_from_db()
         self.assertEqual(self.integration.last_error, "")
         self.assertIsNotNone(self.integration.last_sync_at)

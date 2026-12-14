@@ -12,7 +12,7 @@ from .worker_models import WorkerController, WorkerService, WorkerProcess, Worke
 from .worker_policy import expected_services
 from .worker_runtime import (SERVICES, STALE_SECONDS, START_SECONDS, STABLE_SECONDS, RETRY_SECONDS, MAX_FAILURES,
                              TELEGRAM_SERVICES, TELEGRAM_RETRY_SECONDS, STARTUP_GRACE_SECONDS)
-from .worker_health import process_health
+from .worker_health import process_health, telegram_reconnecting, TELEGRAM_RECONNECT_GRACE_SECONDS
 
 logger = logging.getLogger('gamebat.business')
 STATUS_LABELS = {'running': 'Работает', 'recovering': 'Восстанавливается', 'stopped': 'Остановлен',
@@ -291,7 +291,11 @@ def monitoring_snapshot(*, now=None, with_history=False, include_queues=True):
         starting = bool(expected == 'required' and status != 'running' and booting
                         and not (row and row.failures) and error_code in ('', 'checking')
                         and (status in ('recovering', 'stopped') or controller_starting))
-        alarm = expected == 'required' and status != 'running' and not starting
+        # Процесс/контроллер обязаны быть живыми. Сломанный токен, зависший
+        # исполнитель или неудачный запуск не становятся «кратким обрывом».
+        reconnecting = bool(expected == 'required' and controller_ok and row and not row.failures
+                            and telegram_reconnecting(process, code, status, error_code, now))
+        alarm = expected == 'required' and status != 'running' and not starting and not reconnecting
         if alarm and row and row.incident:
             # Если прежний инцидент пережил рестарт, новая неудача запуска
             # должна дать первый сигнал после тихого окна, а не ждать старый цикл.
@@ -300,8 +304,10 @@ def monitoring_snapshot(*, now=None, with_history=False, include_queues=True):
                               'started_at': boot_at if old_incident else row.incident_started_at})
         queue = queue_snapshot(code, now=now, enabled=expected == 'required') if include_queues else {}
         services.append({'code': code, 'name': name, 'expected': expected,
-            'expected_label': EXPECTED_LABELS[expected], 'status': status, 'status_label': STATUS_LABELS[status],
-            'alarm': alarm, 'starting': starting, 'incident': str(row.incident) if row and row.incident else None,
+            'expected_label': EXPECTED_LABELS[expected], 'status': status,
+            'status_label': 'Восстановление связи' if reconnecting else STATUS_LABELS[status],
+            'alarm': alarm, 'starting': starting, 'reconnecting': reconnecting,
+            'incident': str(row.incident) if row and row.incident else None,
             'heartbeat_at': row.heartbeat_at if row else None, 'last_started_at': row.last_started_at if row else None,
             'progress_at': process.progress_at if process else None,
             'verified_at': process.verified_at if process else None,
@@ -319,6 +325,9 @@ def monitoring_snapshot(*, now=None, with_history=False, include_queues=True):
             'server_time': now, 'mode': 'managed' if managed else 'site_only',
             'controller_ok': controller_ok, 'controller_alarm': controller_alarm,
             'starting': controller_starting or any(row['starting'] for row in services),
+            'reconnecting': any(row['reconnecting'] for row in services),
+            'reconnecting_count': sum(row['reconnecting'] for row in services),
+            'telegram_reconnect_grace_seconds': TELEGRAM_RECONNECT_GRACE_SECONDS,
             'startup_started_at': boot_at, 'startup_grace_seconds': STARTUP_GRACE_SECONDS,
             'controller_label': 'Контроллер недоступен' if controller_alarm else
                 'Контроль включён' if managed else 'Только сайт: автоматический запуск отключён',

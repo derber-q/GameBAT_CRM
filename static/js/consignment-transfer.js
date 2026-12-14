@@ -109,7 +109,6 @@
           if (!quantity.value) quantity.value = "1";
           showBarcodeFeedback(`Добавлено: ${result.label}`);
           amount.focus();
-          void window.GameBAT.playBarcodeFeedback?.(true);
         }
       },
     });
@@ -161,7 +160,6 @@
       return;
     }
     if (!warehouse?.value) {
-      void window.GameBAT.playBarcodeFeedback?.(false);
       showBarcodeFeedback("Сначала выберите склад.", true);
       return;
     }
@@ -182,6 +180,7 @@
           (value) => String(value || "").trim() === barcode,
         ),
       );
+      if (exactMatches.length <= 1) void window.GameBAT.playBarcodeFeedback?.(exactMatches.length === 1);
       if (!exactMatches.length) throw new Error("Товар с таким штрихкодом не найден.");
       if (exactMatches.length > 1) throw new Error("Этот штрихкод указан у нескольких товаров.");
       const result = exactMatches[0];
@@ -197,9 +196,7 @@
       putBarcodeResultIntoTransfer(result);
       if (barcodeInput) barcodeInput.value = "";
       showBarcodeFeedback(`Добавлено: ${result.label}`);
-      void window.GameBAT.playBarcodeFeedback?.(true);
     } catch (error) {
-      void window.GameBAT.playBarcodeFeedback?.(false);
       showBarcodeFeedback(error.message, true);
     }
   }

@@ -33,9 +33,18 @@ class ParserTests(SimpleTestCase):
             '✅ @GameBAT_Store | #10733 в работе | Показать ✅',
             '✅ @GameBAT_Store | #10733 готов к оплате ✅',
             '✅ Ваш заказ #10733 не готов', 'Ваш заказ #10733 когда будет готов?',
-            'Обсуждаем: ваш заказ #10733 готов?', '> ✅ @GameBAT_Store | #10733 готов | Показать ✅'):
+            'Обсуждаем: ваш заказ #10733 готов?', '> ✅ @GameBAT_Store | #10733 готов | Показать ✅',
+            '@Synthetic_store | #10733 | 1011 руб | Показать',
+            '⏳ @Synthetic_store | #10733 | 1011 руб | Показать ✅',
+            '✅ @Synthetic_store | #10733 | 1011 руб | Показать?',
+            '> ✅ @Synthetic_store | #10733 | 1011 руб | Показать ✅'):
             with self.subTest(value=value):
                 self.assertNotEqual((parse(value) or {}).get('kind'),'goods')
+
+    def test_compact_delivery_with_amount_and_show_keeps_purchase_total(self):
+        parsed = parse('✅ @Synthetic_store | #00042+1 | 1 011,50 руб. | Показать ✅')
+        self.assertEqual((parsed['kind'], parsed['numbers'], parsed['group_count'], parsed['goods_total']),
+                         ('goods', ['00042'], 2, '1011.50'))
 
     def test_supplier_cancellation_preserves_number_and_is_not_goods(self):
         result = parse('❌ @GameBAT_Store | Заказ #9645 отменён\n💰 Сумма заказа возвращена на баланс')

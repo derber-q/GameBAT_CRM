@@ -100,6 +100,30 @@ class ProductMediaTests(TestCase):
         self.assertContains(detail, "Изображения продукта")
         self.assertContains(detail, image_url)
 
+    def test_avito_gallery_uses_protected_product_scoped_photo_links(self):
+        from integrations.models import AvitoProductPhoto, AvitoProductProfile
+
+        profile = AvitoProductProfile.objects.create(cd=self.product)
+        image = uploaded_image("avito.png")
+        original = image.read()
+        image.seek(0)
+        photo = AvitoProductPhoto.objects.create(profile=profile, image=image)
+        args = ("cd", self.product.pk, photo.pk)
+        image_url = reverse("integrations:photo_image", args=args)
+        card = self.client.get(reverse("nomenclature:cd_detail", args=(self.product.pk,)))
+        self.assertContains(card, image_url)
+        response = self.client.get(image_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/png")
+        self.assertEqual(b"".join(response.streaming_content), original)
+        self.assertEqual(self.client.get(reverse("integrations:photo_image",
+            args=("cd", self.product.pk + 100, photo.pk))).status_code, 404)
+        reader = User.objects.create_user("photo-reader")
+        self.client.force_login(reader)
+        self.assertEqual(self.client.get(image_url).status_code, 403)
+        self.client.logout()
+        self.assertEqual(self.client.get(image_url).status_code, 302)
+
     def test_invalid_upload_is_rejected_without_creating_media(self):
         response = self.client.post(
             reverse("nomenclature:product_title_upload", args=("cd", self.product.pk)),

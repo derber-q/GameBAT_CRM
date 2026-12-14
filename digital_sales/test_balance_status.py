@@ -54,6 +54,21 @@ class SupplierBalanceStatusTests(TestCase):
         self.assertEqual(row['internal'],1000); self.assertEqual(row['pending'],100)
         self.assertEqual(row['expected'],900); self.assertEqual(row['status'],'matched')
 
+    def test_replacement_is_counted_once_before_and_after_supplier_posting(self):
+        original = self.purchase('83', charged=True)
+        replacement = self.purchase('83')
+        replacement.state = DigitalOrder.State.REPLACEMENT
+        replacement.save(update_fields=['state'])
+        BalanceMovement.objects.create(supplier=self.supplier, kind='topup', delta=83, reason='Возврат первой закупки')
+        self.observe('917')
+        before = supplier_balance_status(self.supplier)
+        self.assertEqual((before['internal'], before['pending'], before['expected']), (1000, 83, 917))
+        BalanceMovement.objects.create(supplier=self.supplier, sale=original.sale, kind='replacement',
+            delta=-83, replacement_purchase=replacement.purchase, reason='Повторная закупка')
+        after = supplier_balance_status(self.supplier)
+        self.assertEqual((after['internal'], after['pending'], after['expected']), (917, 0, 917))
+        self.assertEqual(after['status'], 'matched')
+
     def test_fresh_real_difference_remains_visible(self):
         self.purchase(charged=True); self.observe('850')
         row=supplier_balance_status(self.supplier)

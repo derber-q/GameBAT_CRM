@@ -24,12 +24,16 @@ def _confirm_review(user, order, revision, rows):
 
 
 def card(order):
+    if order.state == DigitalOrder.State.REPLACEMENT:
+        return {'text': f'Цифровой заказ {order_number(order)} использован для исправленной выдачи.',
+                'reply_markup': {'inline_keyboard': []}}
     if order.processing_stopped:
         text = f'⛔ Цифровой заказ {order_number(order)} отменён.\nИсключён из обработки; повторные сообщения поставщика не возобновят оформление.'
         if order.sale_id:
             text += f'\n{order.sale.visible_id}'
         return {'text': text, 'reply_markup': {'inline_keyboard': []}}
     buyer = order.buyer
+    profit = order.profit
     text = (f'Цифровой заказ {order_number(order)}: {order.get_state_display()}\n'
             f'Покупатель: {order.customer_display_name}\n'
             f'Цена: {order.price if order.price is not None else "не задана"} ₽\n'
@@ -38,7 +42,7 @@ def card(order):
             f'Себестоимость: {order.cost_label}\n'
             + ('Оплата: банковская карта, без баланса\n' if order.is_retail else
                f'Баланс:\n{balance_amount(buyer.balance) if buyer else "—"}\n')
-            + f'Прибыль: {order.price - order.cost if order.price is not None and order.items else "—"} ₽\n'
+            + f'Прибыль: {profit if profit is not None else "—"} ₽\n'
             f'Последнее изменение: {order.edited_by_id or "система"}\n'
             + ('\n'.join(f"• {row['name'][:120]} — {row['cost']} ₽" for row in order.items[:15]))
             )[:3900]

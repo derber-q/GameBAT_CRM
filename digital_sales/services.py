@@ -247,6 +247,9 @@ def confirm_order(*, actor, order_id, revision, complete_immediately=False):
     if order.sale_id:
         return order.sale
     _version(order, revision)
+    from .request_replacement import sale_blocked
+    if sale_blocked(order):
+        raise ValidationError('Поставщик ответил двумя номерами на одну заявку. Проверьте оригинал и замену.')
     from .api_import import has_open_conflict
     if has_open_conflict(order):
         raise ValidationError('Сначала разрешите расхождения источников закупки в сверке API и Telegram.')
@@ -362,6 +365,9 @@ def complete_sale(*, actor, sale_id):
         raise ValidationError('Отменённую цифровую продажу завершать нельзя.')
     if sale.is_completed:
         return sale
+    from .request_replacement import sale_blocked
+    if sale_blocked(order):
+        raise ValidationError('Поставщик ответил двумя номерами на одну заявку. Проверьте оригинал и замену.')
     if order.review_reason:
         raise ValidationError('Перед завершением требуется разрешить расхождения цифрового заказа.')
     from .api_import import has_open_conflict
@@ -438,7 +444,11 @@ def cancel_digital_sale(*, actor, sale_id, comment):
     if sale.is_cancelled:
         return SaleCancellationResult(sale=sale, cancelled=False)
     buyer_was_charged = buyer is not None and BalanceMovement.objects.filter(sale=sale, kind='sale', buyer=buyer).exists()
-    for movement in BalanceMovement.objects.filter(sale=sale, kind='sale').select_for_update():
+    base_movements = BalanceMovement.objects.filter(sale=sale, kind='sale')
+    if sale.digital_movements.filter(supplier_id=order.supplier_id, kind='replacement').exists():
+        # Возврат покупателю сам по себе не возвращает деньги за уже проведённые закупки.
+        base_movements = base_movements.exclude(supplier_id=order.supplier_id)
+    for movement in base_movements.select_for_update():
         BalanceMovement.objects.create(buyer_id=movement.buyer_id, supplier_id=movement.supplier_id,
             sale=sale, kind='reversal', delta=-movement.delta, reversal_of=movement,
             actor=actor, reason=comment[:500])

@@ -109,7 +109,8 @@ def _page_breaks(sheet, last_item, total_row, widths):
     for row in range(HEADER_ROW + 1, total_row + 1):
         height = sheet.row_dimensions[row].height
         # Последнюю товарную строку и итог оставляем на одной странице.
-        needed = height + sheet.row_dimensions[total_row].height if row == last_item else height
+        needed = (sum(sheet.row_dimensions[index].height for index in range(row, total_row + 1))
+                  if row == last_item else height)
         if used + needed > available and used > repeated_header:
             sheet.row_breaks.append(Break(id=row - 1))
             used = repeated_header
@@ -193,6 +194,15 @@ def render_sale_invoice_xlsx(*, sale, rows, sale_url=None):
         _text(sheet.cell(row_number, 1), "В продаже пока нет товарных позиций.")
         sheet.row_dimensions[row_number].height = 28
         row_number += 1
+    if sale.qr_fee_amount:
+        for column in range(1, 8):
+            table_cell(row_number, column, "")
+        sheet.merge_cells(start_row=row_number, start_column=1, end_row=row_number, end_column=6)
+        _text(sheet.cell(row_number, 1), "Доплата за QR-оплату")
+        sheet.cell(row_number, 1).alignment = Alignment(horizontal="right", vertical="center", indent=1)
+        table_cell(row_number, 7, sale.qr_fee_amount)
+        sheet.row_dimensions[row_number].height = 24
+        row_number += 1
     total_row = row_number
     for column in range(1, 8):
         table_cell(total_row, column, "", bold=True, fill=TOTAL_FILL)
@@ -211,7 +221,7 @@ def render_sale_invoice_xlsx(*, sale, rows, sale_url=None):
     sheet.print_title_rows = f"{HEADER_ROW}:{HEADER_ROW}"
     sheet.print_area = f"A1:G{total_row}"
     sheet.freeze_panes = f"A{HEADER_ROW + 1}"
-    _page_breaks(sheet, total_row - 1, total_row, widths)
+    _page_breaks(sheet, total_row - 1 - int(bool(sale.qr_fee_amount)), total_row, widths)
     output = BytesIO()
     book.save(output)
     book.close()

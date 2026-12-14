@@ -6,8 +6,7 @@
 .worker-alert[data-state="starting"] .worker-start-icon { display: block; }
 .worker-alert[data-state="starting"] .worker-error-icon { display: none; }
 .worker-alert:focus-visible { outline: 3px solid #ffce69; outline-offset: 3px; }
-[data-worker-audio-status] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-[data-worker-feed-status]:not(:empty) { display: block; padding: 8px 0; }
+[data-worker-feed-status]:not(:empty) { display: block; font-size: 12px; padding: 8px 0; }
 .worker-summary { margin-bottom: 16px; }
 .worker-list { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 16px; }
 .worker-row { min-width: 0; }

@@ -46,6 +46,14 @@ def without_support_footer(text):
 
 @sensitive_variables()
 def account_values(text):
+    # В конце блока поставщик иногда передаёт адрес и пароль резервной почты двумя строками.
+    # Подставляем метку, затем пропускаем обе строки через обычную проверку полей.
+    text = re.sub(
+        r'(?im)^([ \t]*резервная[ \t]+почта[ \t]*:[ \t]*\r?\n[ \t]*[^\s<>]+@[^\s<>]+[ \t]*)'
+        r'\r?\n[ \t]*([!-~]{1,512})[ \t]*(?=\s*\Z)',
+        r'\1\nПароль: \2',
+        text,
+    )
     matches=list(LABEL.finditer(text))
     if not matches:
         pair=bare_account_pair(text)

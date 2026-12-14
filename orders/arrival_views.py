@@ -152,8 +152,11 @@ def _posted_rows(request, arrival, order, *, supply=False):
 
 def sale_form(request, order, draft):
     from sales.forms import SaleCreateForm
+    from sales.partner_credit import partner_credit_preview
+    from sales.models import Sale
     from sales.views import _sale_destination
     from warehouse.form_defaults import single_warehouse_id
+    from .fulfillment import prepaid_amount
     arrival=get_object_or_404(TripArrival,pk=draft['arrival_id'])
     draft=_refresh_draft(request,order,draft,arrival)
     initial={'warehouse':order.payment_warehouse_id or single_warehouse_id(), 'sale_type':'wholesale',
@@ -162,7 +165,16 @@ def sale_form(request, order, draft):
     form=SaleCreateForm(request.POST or None,initial=initial)
     for name in ('sale_type','price_type','customer','custom_partner_name','cash_received_amount'): form.fields[name].disabled=True
     form.fields['cash_received_amount'].help_text='Оплату подтвердите в созданной продаже после общей финализации рейса.'
-    form.fields['payment_method'].choices=[choice for choice in form.fields['payment_method'].choices if choice[0] in ('cash_postpay','bank_transfer_postpay')]
+    allowed_methods={Sale.PaymentMethod.CASH_POSTPAY,Sale.PaymentMethod.BANK_TRANSFER_POSTPAY}
+    if (request.user.has_perm('creditors.change_debt') and order.partner_id
+            and not order.partner.is_archived and not prepaid_amount(order)):
+        allowed_methods.add(Sale.PaymentMethod.PREPAYMENT_ACCOUNT)
+        form.fields['payment_method'].help_text=(
+            'Выбранная предоплата спишется со счёта партнёра при общей финализации рейса.'
+            if not arrival.finalized else
+            'Предоплата спишется со счёта партнёра при создании продажи.'
+        )
+    form.fields['payment_method'].choices=[choice for choice in form.fields['payment_method'].choices if choice[0] in allowed_methods]
     rows,confirmation=form_rows(arrival,order.pk),None
     if request.method=='POST' and form.is_valid():
         try:
@@ -182,6 +194,7 @@ def sale_form(request, order, draft):
             return redirect('orders:trip_detail',pk=order.trip_id)
     return render(request,'sales/create.html',{'form':form,'creation_key':draft['key'],'trip_draft':draft,
         'trip_order':order,'trip_arrival':arrival,'initial_items':rows,'operation_confirmation':confirmation,
+        'partner_credit':partner_credit_preview(request.user, partner_id=order.partner_id) if order.partner_id else {},
         'consignment_options':[],'can_view_sales':request.user.has_perm('sales.view_sales')})
 
 
@@ -235,7 +248,7 @@ def finalization(request, pk):
         except (ValidationError,OperationalError) as exc:
             messages.error(request,' '.join(exc.messages) if isinstance(exc,ValidationError) else 'База занята. Обновите финализацию.')
             return redirect('orders:arrival_finalization',pk=pk)
-        messages.success(request,'Итоговая себестоимость рейса зафиксирована. Продажи и приходы завершите отдельно.')
+        messages.success(request,'Рейс финализирован. Продажи с постоплатой и приходы завершите отдельно.')
         return redirect('orders:trip_detail',pk=pk)
     state=readiness(arrival)
     if arrival.finalized or not state['ready']:
