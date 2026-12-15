@@ -71,6 +71,10 @@ class Partner(models.Model):
     address = models.TextField("Адрес", blank=True)
     platform = models.OneToOneField(SalesPlatform, on_delete=models.PROTECT, null=True, blank=True,
         related_name="partner", verbose_name="Площадка реализации")
+    digital_buyer = models.ForeignKey(
+        'digital_sales.Buyer', null=True, blank=True, on_delete=models.PROTECT,
+        related_name='linked_partners', verbose_name='Покупатель цифровых товаров',
+    )
     creditor = models.OneToOneField("creditors.Creditor", on_delete=models.PROTECT,
         related_name="partner", verbose_name="Кредиторский счёт", editable=False)
     is_archived = models.BooleanField("В архиве", default=False)

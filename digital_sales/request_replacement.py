@@ -108,8 +108,9 @@ def apply_replacement(*, request_id, order_id, actor=None):
         request.digital_order = None
         request.state = 'sent'
         request.encrypted_result = request.result_status = ''
-        attach(request, order, method='replacement', actor=actor)
-        if old.price_source == 'manual' and old.price is not None:
+        preserve_price = old.price_source == 'manual' and old.price is not None
+        attach(request, order, method='replacement', actor=actor, allow_auto_complete=not preserve_price)
+        if preserve_price:
             from .services import save_draft
             price_actor = _processing_actor(request, actor)
             save_draft(actor=price_actor, order_id=order.pk, revision=request.order_revision,

@@ -40,8 +40,8 @@ class SoundButtonBrowserChecks(StaticLiveServerTestCase):
         expect(self.button).to_have_attribute('aria-label', 'Включить звуковые уведомления')
         # Каналы используют отдельные звуки, назначенные владельцем.
         expected_sounds = ['/static/audio/yandex-order-applepay.mp3?v=20261116-1',
-                           '/static/audio/avito-action-notification.mp3?v=20261116-1',
-                           '/static/audio/yandex-new-order.mp3?v=20261102-1']
+                           '/static/audio/yandex-new-order.mp3?v=20261215-1',
+                           '/static/audio/avito-action-notification.mp3?v=20261116-1']
         self.assertEqual(page.locator('[data-sound-url]').evaluate_all(
             'nodes => nodes.map(node => node.dataset.soundUrl)'), expected_sounds)
         for panel in page.locator('.notification-state').all():
@@ -49,7 +49,7 @@ class SoundButtonBrowserChecks(StaticLiveServerTestCase):
         self.button.click()
         expect(self.button).to_have_attribute('aria-pressed', 'true')
         expect(self.button).to_be_disabled()
-        self.assertEqual(sorted(page.evaluate('window.__audioEvents.map(event => event.channel)')), ['avito', 'market', 'workers'])
+        self.assertEqual(sorted(page.evaluate('window.__audioEvents.map(event => event.channel)')), ['avito', 'market', 'wholesale'])
         self.assertEqual(page.evaluate('localStorage.getItem("resource.avito.sound.v1")'), 'true')
         self.assertTrue(page.evaluate('window.GameBAT.marketAlertState ? new window.GameBAT.marketAlertState.IndexedState().enabled() : false'))
         # Включённая кнопка больше не запускает проверочный сигнал.

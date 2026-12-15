@@ -20,7 +20,7 @@
   <script src="{% static 'js/partner-settlements.js' %}?v=20261112-prepayment-1" defer></script>
   {% if is_local_test %}<link rel="stylesheet" href="{% static 'css/test-environment.css' %}?v=20261031-1">{% endif %}
 </head>
-<body data-document-draft-user="{{ request.user.pk|default:'' }}" class="{% block body_class %}{% endblock %}" data-barcode-yes-sound="{% static 'audio/barcode-yes.mp3' %}?v=20261116-1" data-barcode-no-sound="{% static 'audio/barcode-no.mp3' %}?v=20261116-1" data-sale-barcode-url="{% url 'sales:scan' %}" data-exchange-rates-url="{% url 'core:exchange_rates' %}" data-partner-settlement-url="{% url 'sales:settlement_preview' %}">
+<body data-document-draft-user="{{ request.user.pk|default:'' }}" class="{% block body_class %}{% endblock %}" data-barcode-yes-sound="{% static 'audio/barcode-yes.mp3' %}?v=20261116-1" data-barcode-no-sound="{% static 'audio/barcode-no.mp3' %}?v=20261116-1"{% if not user.is_shop_worker %} data-sale-barcode-url="{% url 'sales:scan' %}" data-exchange-rates-url="{% url 'core:exchange_rates' %}" data-partner-settlement-url="{% url 'sales:settlement_preview' %}"{% endif %}>
   {{ request.session.document_draft_completed|default:""|json_script:"document-draft-completed" }}
   {% if is_local_test %}{% include 'core/_test_environment_banner.html' %}{% endif %}
   {% if user.is_authenticated %}
@@ -28,7 +28,9 @@
       <a class="brand" href="{% url 'core:home' %}" aria-label="Главная страница CRM" title="Главная страница CRM"><img class="brand-logo" src="{% static 'img/resource-logo.png' %}?v=20261027-1" width="56" height="56" alt=""></a>
       <span class="mobile-section-label" data-mobile-section aria-hidden="true">CRM</span>
       <nav class="main-nav" aria-label="Основная навигация" data-desktop-navigation>
-        {% if nav.sales %}<div class="nav-dropdown">
+        {% if user.is_shop_worker %}
+          <a class="nav-sale {% if request.resolver_match.view_name == 'sales:create' %}active{% endif %}" href="{% url 'sales:create' %}">Новая продажа</a>
+        {% elif nav.sales %}<div class="nav-dropdown">
           <a class="nav-sale nav-dropdown-trigger {% if request.resolver_match.namespace == 'sales' or request.resolver_match.namespace == 'cash' %}active{% endif %}" href="{% url 'sales:create' %}" aria-haspopup="true">Продажа</a>
           <div class="nav-dropdown-menu">
             {% if perms.sales.create_sale or user.is_superuser %}<a href="{% url 'sales:create' %}">Новая продажа</a>{% endif %}
@@ -150,10 +152,10 @@
         {% if nav.worker_monitoring %}<a class="worker-alert" data-worker-alert data-state="starting" href="{% url 'integrations:workers' %}" aria-label="Проверка запуска обработчиков" title="Проверка запуска обработчиков" hidden><svg class="worker-start-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 3v9M5.6 5.6a9 9 0 1 0 12.8 0"></path></svg><span class="worker-error-icon" aria-hidden="true">!</span></a>{% endif %}
         <div class="header-utilities" data-header-utilities>
         <div class="header-status">
-          <div class="rates" aria-label="Курсы валют">
+          {% if not user.is_shop_worker %}<div class="rates" aria-label="Курсы валют">
             <span data-rate-symbol="USDT/RUB">USDT/RUB <b>—</b></span>
             <span data-rate-symbol="USDT/AED" data-rate-decimals="2">USDT/AED <b>—</b></span>
-          </div>
+          </div>{% endif %}
           <span class="clock"><b id="gb-date">—</b><span id="gb-time">—</span></span>
         </div>
         {% if nav.admin %}<a class="admin-shortcut" href="{% url 'admin:index' %}" aria-label="Админ-панель" title="Админ-панель"><span aria-hidden="true">⚙</span></a>{% endif %}

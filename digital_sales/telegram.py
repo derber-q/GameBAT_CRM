@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.utils import timezone
 from .models import DigitalOrder, Buyer, StaffConversation, RETAIL_LABEL
-from .services import require, save_draft, select_buyer, confirm_order, _version, record_id, ignore_incoming_order
+from .services import require, save_customer_draft, select_buyer, confirm_order, _version, record_id, ignore_incoming_order
 from telegram_bots.menu import DIGITAL
 from .presentation import balance_amount, order_number
 
@@ -114,7 +114,7 @@ def handle(access, user, message, callback):
                 reply['text'] = 'Заказ уже изменён. Открыта актуальная карточка.\n\n' + reply['text']
                 return reply
             if pending.field == 'price':
-                order = save_draft(actor=user, order_id=order.pk, revision=pending.revision,
+                order = save_customer_draft(actor=user, order_id=order.pk, revision=pending.revision,
                                    buyer_id=order.buyer_id, price=text, is_retail=order.is_retail)
             elif pending.field == 'review_items':
                 from .forms import ItemsField

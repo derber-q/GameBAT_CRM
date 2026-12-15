@@ -4,7 +4,7 @@
 
 Справочник исходников и метаданных схемы, без рабочих записей/ключей. Перегенерация: `.venv/Scripts/python.exe scripts/build_technical_reference.py`.
 
-Функций/методов: **2492**.
+Функций/методов: **2524**.
 
 Вложенные функции, миграции и тесты не включены в этот индекс; их отдельная карта находится ниже в справочнике UI/проверок. Декораторы, docstring и вызываемые символы описывают контракт/зависимости, но не заменяют чтение тела перед изменением.
 
@@ -62,9 +62,17 @@
 
 Импорты: `django`, `django.contrib.auth.forms`, `django.contrib.auth.models`, `django.db`, `models`.
 
+### `CRMRoleFormMixin.clean(self)`
+
+Исходник: `accounts/forms.py:13`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `data.get`, `self.add_error`, `super`, `super().clean`.
+
 ### `CRMUserCreationForm.save(self, commit=True)`
 
-Исходник: `accounts/forms.py:31`.
+Исходник: `accounts/forms.py:39`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -72,7 +80,7 @@
 
 ### `CRMUserUpdateForm.__init__(self, *args, **kwargs)`
 
-Исходник: `accounts/forms.py:59`.
+Исходник: `accounts/forms.py:67`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -80,7 +88,7 @@
 
 ### `CRMUserUpdateForm.save(self, commit=True)`
 
-Исходник: `accounts/forms.py:63`.
+Исходник: `accounts/forms.py:71`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -88,7 +96,7 @@
 
 ### `PermissionSetForm.__init__(self, *args, **kwargs)`
 
-Исходник: `accounts/forms.py:88`.
+Исходник: `accounts/forms.py:96`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -96,7 +104,7 @@
 
 ### `PermissionSetForm.save(self, commit=True)`
 
-Исходник: `accounts/forms.py:95`.
+Исходник: `accounts/forms.py:103`.
 
 Декораторы: `transaction.atomic`.
 
@@ -114,29 +122,73 @@
 
 ### `verification_document_path(instance, filename)`
 
-Исходник: `accounts/models.py:8`.
+Исходник: `accounts/models.py:15`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
 ### `User.role_label(self)`
 
-Исходник: `accounts/models.py:33`.
+Исходник: `accounts/models.py:47`.
 
 Декораторы: `property`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
+### `User.has_perm(self, perm, obj=None)`
+
+Исходник: `accounts/models.py:52`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `super`, `super().has_perm`.
+
+### `User.get_all_permissions(self, obj=None)`
+
+Исходник: `accounts/models.py:57`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `set`, `super`, `super().get_all_permissions`.
+
 ### `User.__str__(self)`
 
-Исходник: `accounts/models.py:36`.
+Исходник: `accounts/models.py:62`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
 ### `PermissionSetMetadata.__str__(self)`
 
-Исходник: `accounts/models.py:50`.
+Исходник: `accounts/models.py:76`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+## `accounts/shop_worker.py`
+
+Маршруты CRM, доступные работнику магазина.
+
+Импорты: `django.conf`, `django.core.exceptions`, `django.views.static`.
+
+### `ShopWorkerMiddleware.__init__(self, get_response)`
+
+Исходник: `accounts/shop_worker.py:29`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+### `ShopWorkerMiddleware.__call__(self, request)`
+
+Исходник: `accounts/shop_worker.py:32`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `self.get_response`.
+
+### `ShopWorkerMiddleware.process_view(self, request, view_func, view_args, view_kwargs)`
+
+Исходник: `accounts/shop_worker.py:35`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `PermissionDenied`, `SHOP_WORKER_ROUTES.get`, `view_kwargs.get`.
 
 ## `accounts/urls.py`
 
@@ -1886,11 +1938,11 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 Карточки номенклатуры: полевые permissions, оптимистическая версия и аудит значимых изменений.
 
-Импорты: `collections`, `core.decorators`, `django.contrib`, `django.core.exceptions`, `django.core.paginator`, `django.db.models`, `django.db.models.functions`, `django.http`, `django.shortcuts`, `django.urls`, `django.views.decorators.http`, `integrations.models`, `integrations.views`, `models`, `nomenclature_forms`, `nomenclature_grouping`, `nomenclature_services`, `product_filters`, `product_identifiers`, `product_media`, `removal`, `warehouse.models`, `yandex_market.draft_views`, `yandex_market.models`, `yandex_market.product_content`.
+Импорты: `collections`, `core.decorators`, `django.contrib`, `django.contrib.auth.views`, `django.core.exceptions`, `django.core.paginator`, `django.db.models`, `django.db.models.functions`, `django.http`, `django.shortcuts`, `django.urls`, `django.views.decorators.http`, `integrations.models`, `integrations.views`, `models`, `nomenclature_forms`, `nomenclature_grouping`, `nomenclature_services`, `product_filters`, `product_identifiers`, `product_media`, `removal`, `warehouse.models`, `yandex_market.draft_views`, `yandex_market.models`, `yandex_market.product_content`.
 
 ### `_with_publication_status(queryset, product_kind)`
 
-Исходник: `catalog/nomenclature_views.py:47`.
+Исходник: `catalog/nomenclature_views.py:48`.
 
 Статусы снимков площадок без HTTP и отдельных запросов для каждой строки.
 
@@ -1898,7 +1950,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `nomenclature_list(request, product_kind=None)`
 
-Исходник: `catalog/nomenclature_views.py:65`.
+Исходник: `catalog/nomenclature_views.py:66`.
 
 Декораторы: `permission_required_any('catalog.view_nomenclature')`.
 
@@ -1908,7 +1960,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `product_bulk_delete(request)`
 
-Исходник: `catalog/nomenclature_views.py:142`.
+Исходник: `catalog/nomenclature_views.py:143`.
 
 Декораторы: `require_POST`; `permission_required_any('catalog.view_nomenclature')`; `permission_required_any('catalog.delete_cd', 'catalog.delete_tech')`.
 
@@ -1918,7 +1970,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `product_create(request)`
 
-Исходник: `catalog/nomenclature_views.py:174`.
+Исходник: `catalog/nomenclature_views.py:175`.
 
 Декораторы: `permission_required_any('catalog.add_cd', 'catalog.add_tech')`.
 
@@ -1928,7 +1980,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `_stock_context(product)`
 
-Исходник: `catalog/nomenclature_views.py:222`.
+Исходник: `catalog/nomenclature_views.py:223`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -1936,7 +1988,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `_form_sections(form, product_kind)`
 
-Исходник: `catalog/nomenclature_views.py:248`.
+Исходник: `catalog/nomenclature_views.py:249`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -1944,15 +1996,23 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `_render_detail(request, *, product, product_kind, form, barcodes=None, yandex_override=None, avito_override=None, response_status=200)`
 
-Исходник: `catalog/nomenclature_views.py:279`.
+Исходник: `catalog/nomenclature_views.py:280`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
 Статические вызовы: `Integration.objects.all`, `Paginator`, `Paginator(events, 10).get_page`, `_form_sections`, `_stock_context`, `any`, `barcode_formset`, `context.update`, `enumerate`, `list`, `product.catalog_images.all`, `product.change_events.select_related`, `product.change_events.select_related('actor').prefetch_related`, `product.yandex_connections.filter`, `product.yandex_connections.filter(active=True).select_related`, `product.yandex_connections.filter(active=True).select_related('remote_offer', 'integration').prefetch_related`, `product_avito_context`, `product_draft_contexts`, `render`, `request.GET.get`, `request.user.has_perm`, `saved_product_content`, `str`.
 
+### `_shop_worker_product_detail(request, *, product_kind, product_id)`
+
+Исходник: `catalog/nomenclature_views.py:348`.
+
+Ограниченная read-only карточка без цен, себестоимости и складской логики.
+
+Статические вызовы: `get_object_or_404`, `model.objects.active`, `model.objects.active().select_related`, `model.objects.active().select_related(*(('platform', 'game_series') if product_kind == 'cd' else ('brand', 'product_type'))).prefetch_related`, `render`.
+
 ### `_product_detail(request, *, product_kind, product_id)`
 
-Исходник: `catalog/nomenclature_views.py:347`.
+Исходник: `catalog/nomenclature_views.py:364`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -1960,27 +2020,23 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `cd_detail(request, pk)`
 
-Исходник: `catalog/nomenclature_views.py:406`.
-
-Декораторы: `permission_required_any('catalog.view_nomenclature')`.
+Исходник: `catalog/nomenclature_views.py:422`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `_product_detail`, `permission_required_any`.
+Статические вызовы: `PermissionDenied`, `_product_detail`, `_shop_worker_product_detail`, `getattr`, `redirect_to_login`, `request.get_full_path`, `request.user.has_perm`.
 
 ### `tech_detail(request, pk)`
 
-Исходник: `catalog/nomenclature_views.py:411`.
-
-Декораторы: `permission_required_any('catalog.view_nomenclature')`.
+Исходник: `catalog/nomenclature_views.py:434`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `_product_detail`, `permission_required_any`.
+Статические вызовы: `PermissionDenied`, `_product_detail`, `_shop_worker_product_detail`, `getattr`, `redirect_to_login`, `request.get_full_path`, `request.user.has_perm`.
 
 ### `_can_view_product_media(user)`
 
-Исходник: `catalog/nomenclature_views.py:415`.
+Исходник: `catalog/nomenclature_views.py:446`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -1988,7 +2044,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `_require_media_change(request, product_kind)`
 
-Исходник: `catalog/nomenclature_views.py:429`.
+Исходник: `catalog/nomenclature_views.py:460`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -1996,7 +2052,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `_media_response(field_file)`
 
-Исходник: `catalog/nomenclature_views.py:437`.
+Исходник: `catalog/nomenclature_views.py:468`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -2004,17 +2060,17 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `product_title_image(request, product_kind, pk)`
 
-Исходник: `catalog/nomenclature_views.py:450`.
+Исходник: `catalog/nomenclature_views.py:481`.
 
 Декораторы: `require_GET`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `Http404`, `PermissionDenied`, `_can_view_product_media`, `_media_response`, `get_object_or_404`, `product_model`.
+Статические вызовы: `Http404`, `PermissionDenied`, `_can_view_product_media`, `_media_response`, `get_object_or_404`, `getattr`, `model.objects.active`, `model.objects.all`, `product_model`.
 
 ### `product_gallery_image(request, product_kind, pk, image_id)`
 
-Исходник: `catalog/nomenclature_views.py:464`.
+Исходник: `catalog/nomenclature_views.py:496`.
 
 Декораторы: `require_GET`.
 
@@ -2024,7 +2080,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `product_title_upload(request, product_kind, pk)`
 
-Исходник: `catalog/nomenclature_views.py:483`.
+Исходник: `catalog/nomenclature_views.py:515`.
 
 Декораторы: `require_POST`; `permission_required_any('catalog.view_nomenclature')`.
 
@@ -2034,7 +2090,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `product_title_delete(request, product_kind, pk)`
 
-Исходник: `catalog/nomenclature_views.py:503`.
+Исходник: `catalog/nomenclature_views.py:535`.
 
 Декораторы: `require_POST`; `permission_required_any('catalog.view_nomenclature')`.
 
@@ -2044,7 +2100,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `product_gallery_upload(request, product_kind, pk)`
 
-Исходник: `catalog/nomenclature_views.py:520`.
+Исходник: `catalog/nomenclature_views.py:552`.
 
 Декораторы: `require_POST`; `permission_required_any('catalog.view_nomenclature')`.
 
@@ -2054,7 +2110,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `product_gallery_delete(request, product_kind, pk, image_id)`
 
-Исходник: `catalog/nomenclature_views.py:541`.
+Исходник: `catalog/nomenclature_views.py:573`.
 
 Декораторы: `require_POST`; `permission_required_any('catalog.view_nomenclature')`.
 
@@ -2064,7 +2120,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `product_delete(request, product_kind, pk)`
 
-Исходник: `catalog/nomenclature_views.py:561`.
+Исходник: `catalog/nomenclature_views.py:593`.
 
 Декораторы: `require_POST`; `permission_required_any('catalog.view_nomenclature')`.
 
@@ -2074,7 +2130,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `barcode_generate(request, product_kind, pk)`
 
-Исходник: `catalog/nomenclature_views.py:586`.
+Исходник: `catalog/nomenclature_views.py:618`.
 
 Декораторы: `require_POST`; `permission_required_any('catalog.change_cd_barcode', 'catalog.change_tech_barcode')`.
 
@@ -2084,7 +2140,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `barcode_print(request, barcode_id)`
 
-Исходник: `catalog/nomenclature_views.py:605`.
+Исходник: `catalog/nomenclature_views.py:637`.
 
 Декораторы: `require_GET`; `permission_required_any('catalog.view_nomenclature')`.
 
@@ -2094,7 +2150,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `barcode_print_legacy(request, product_kind, pk)`
 
-Исходник: `catalog/nomenclature_views.py:618`.
+Исходник: `catalog/nomenclature_views.py:650`.
 
 Декораторы: `require_GET`; `permission_required_any('catalog.view_nomenclature')`.
 
@@ -2679,7 +2735,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 Статические вызовы: `SimpleNamespace`, `cd_order_key`, `groupby`, `list`, `model.objects.filter`, `model.objects.filter(platform=platform, quantity__gt=0).values`, `ordered.append`, `ordered.sort`, `sections.append`, `setattr`, `tech_price_order`, `transaction.atomic`, `user.has_perm`.
 
-### `generate_consignment_xlsx(*, platform, user)`
+### `generate_consignment_xlsx(*, platform, user, bot_scope=None)`
 
 Исходник: `consignment/excel.py:63`.
 
@@ -3047,7 +3103,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 Статические вызовы: `Decimal`, `ValidationError`, `_quantity`, `actor.has_perm`, `getattr`, `model.objects.select_for_update`, `model.objects.select_for_update().select_related`, `model.objects.select_for_update().select_related(kind).get`, `result.append`, `seen.add`, `set`, `str`.
 
-### `import_report(*, upload, platform_id, actor)`
+### `import_report(*, upload, platform_id, actor, bot_scope=None)`
 
 Исходник: `consignment/reports.py:72`.
 
@@ -3057,15 +3113,15 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 Статические вызовы: `''.join`, `Partner.objects.filter`, `Partner.objects.filter(platform_id=platform_id, is_archived=False).first`, `Path`, `Path(getattr(upload, 'name', '')).suffix.lower`, `Sale.objects.filter`, `Sale.objects.filter(consignment_report_id=manifest['report_id']).exists`, `UUID`, `ValidationError`, `_quantity`, `any`, `book.close`, `current_report_rows`, `getattr`, `load_legacy_xls`, `load_workbook`, `locals`, `manifest.get`, `meta.iter_rows`, `next`, `rows.append`, `seen.add`, `set`, `sheet.iter_rows`, `str`, `str(values[3]).startswith`, `unsign_report`.
 
-### `create_report_sale(*, actor, draft, **kwargs)`
+### `create_report_sale(*, actor, draft, delivered=False, **kwargs)`
 
-Исходник: `consignment/reports.py:127`.
+Исходник: `consignment/reports.py:129`.
 
 Декораторы: `transaction.atomic`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `Partner.objects.filter`, `Partner.objects.filter(platform=platform, is_archived=False).first`, `Sale.objects.filter`, `Sale.objects.filter(consignment_report_id=draft['report_id']).first`, `SalesPlatform.objects.select_for_update`, `SalesPlatform.objects.select_for_update().get`, `ValidationError`, `any`, `create_sale`, `current_report_rows`, `kwargs.update`, `sale.save`, `zip`.
+Статические вызовы: `Partner.objects.filter`, `Partner.objects.filter(platform=platform, is_archived=False).first`, `Sale.objects.filter`, `Sale.objects.filter(consignment_report_id=draft['report_id']).first`, `SalesPlatform.objects.select_for_update`, `SalesPlatform.objects.select_for_update().get`, `ValidationError`, `any`, `create_sale`, `current_report_rows`, `fields.extend`, `kwargs.update`, `sale.save`, `zip`.
 
 ## `consignment/row_actions.py`
 
@@ -3461,7 +3517,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 Контекст общей шапки: доступные пункты, склады и локальные счётчики; видимость не заменяет backend-защиту.
 
-Импорты: `digital_prices.services`, `django.db.utils`, `integrations.required_actions`, `partners.models`, `sales.models`, `warehouse.models`.
+Импорты: `digital_prices.services`, `django.db.utils`, `integrations.required_actions`, `partners.models`, `sales.models`, `warehouse.models`, `wholesale_bot.notification_views`.
 
 ### `crm_header(request)`
 
@@ -3469,7 +3525,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 Единый контекст шапки без каких-либо внешних сетевых запросов.
 
-Статические вызовы: `MarketOrderAttention.objects.filter`, `MarketOrderAttention.objects.filter(acknowledged_at__isnull=True).count`, `SalesPlatform.objects.values`, `Warehouse.objects.values`, `get_avito_required_action_counts`, `getattr`, `len`, `list`, `ready`, `user.has_perm`.
+Статические вызовы: `MarketOrderAttention.objects.filter`, `MarketOrderAttention.objects.filter(acknowledged_at__isnull=True).count`, `SalesPlatform.objects.values`, `Warehouse.objects.values`, `attention_count`, `get_avito_required_action_counts`, `getattr`, `len`, `list`, `ready`, `user.has_perm`.
 
 ## `core/db_retry.py`
 
@@ -3901,7 +3957,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `permission_denied(request, exception=None)`
 
-Исходник: `core/views.py:73`.
+Исходник: `core/views.py:75`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -6449,9 +6505,17 @@ CRM-бот сначала выбирает покупателя, затем ст
 
 Импорты: `decimal`, `django`, `models`, `services`.
 
+### `BuyerForm.clean_partner(self)`
+
+Исходник: `digital_sales/forms.py:9`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `forms.ValidationError`.
+
 ### `BuyerChoiceField.__init__(self, **kwargs)`
 
-Исходник: `digital_sales/forms.py:25`.
+Исходник: `digital_sales/forms.py:33`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -6459,7 +6523,7 @@ CRM-бот сначала выбирает покупателя, затем ст
 
 ### `BuyerChoiceField.buyer_choices()`
 
-Исходник: `digital_sales/forms.py:29`.
+Исходник: `digital_sales/forms.py:37`.
 
 Декораторы: `staticmethod`.
 
@@ -6469,7 +6533,7 @@ CRM-бот сначала выбирает покупателя, затем ст
 
 ### `BuyerChoiceField.clean(self, value)`
 
-Исходник: `digital_sales/forms.py:33`.
+Исходник: `digital_sales/forms.py:41`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -6477,7 +6541,7 @@ CRM-бот сначала выбирает покупателя, затем ст
 
 ### `ItemsField.__init__(self, **kwargs)`
 
-Исходник: `digital_sales/forms.py:50`.
+Исходник: `digital_sales/forms.py:58`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -6485,7 +6549,7 @@ CRM-бот сначала выбирает покупателя, затем ст
 
 ### `ItemsField.clean(self, value)`
 
-Исходник: `digital_sales/forms.py:54`.
+Исходник: `digital_sales/forms.py:62`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -6493,13 +6557,13 @@ CRM-бот сначала выбирает покупателя, затем ст
 
 ### `SecretTextarea.format_value(self, value)`
 
-Исходник: `digital_sales/forms.py:71`.
+Исходник: `digital_sales/forms.py:79`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
 ### `SupplierForm._ids(self, name, negative=False)`
 
-Исходник: `digital_sales/forms.py:96`.
+Исходник: `digital_sales/forms.py:104`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -6507,7 +6571,7 @@ CRM-бот сначала выбирает покупателя, затем ст
 
 ### `SupplierForm.clean_chat_ids(self)`
 
-Исходник: `digital_sales/forms.py:109`.
+Исходник: `digital_sales/forms.py:117`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -6515,7 +6579,7 @@ CRM-бот сначала выбирает покупателя, затем ст
 
 ### `SupplierForm.clean_sender_ids(self)`
 
-Исходник: `digital_sales/forms.py:112`.
+Исходник: `digital_sales/forms.py:120`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -6869,9 +6933,17 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
+### `Buyer.partner_for_sale(self)`
+
+Исходник: `digital_sales/models.py:26`.
+
+Для общей заявки выбирается основной партнёр или единственная действующая связь.
+
+Статические вызовы: `len`, `list`, `self.linked_partners.filter`, `self.linked_partners.filter(is_archived=False).order_by`.
+
 ### `Buyer.balance(self)`
 
-Исходник: `digital_sales/models.py:27`.
+Исходник: `digital_sales/models.py:34`.
 
 Декораторы: `property`.
 
@@ -6881,13 +6953,13 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `Supplier.__str__(self)`
 
-Исходник: `digital_sales/models.py:37`.
+Исходник: `digital_sales/models.py:44`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
 ### `Supplier.balance(self)`
 
-Исходник: `digital_sales/models.py:41`.
+Исходник: `digital_sales/models.py:48`.
 
 Декораторы: `property`.
 
@@ -6897,7 +6969,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `DigitalOrder.customer_display_name(self)`
 
-Исходник: `digital_sales/models.py:122`.
+Исходник: `digital_sales/models.py:129`.
 
 Декораторы: `property`.
 
@@ -6905,7 +6977,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `DigitalOrder.sale_order(self)`
 
-Исходник: `digital_sales/models.py:126`.
+Исходник: `digital_sales/models.py:133`.
 
 Декораторы: `property`.
 
@@ -6915,7 +6987,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `DigitalOrder.cost_label(self)`
 
-Исходник: `digital_sales/models.py:137`.
+Исходник: `digital_sales/models.py:144`.
 
 Декораторы: `property`.
 
@@ -6923,7 +6995,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `DigitalOrder.payment_commission(self, amount)`
 
-Исходник: `digital_sales/models.py:141`.
+Исходник: `digital_sales/models.py:148`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -6931,7 +7003,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `DigitalOrder.profit(self)`
 
-Исходник: `digital_sales/models.py:145`.
+Исходник: `digital_sales/models.py:152`.
 
 Декораторы: `property`.
 
@@ -6941,7 +7013,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `DigitalOrder.processing_stopped(self)`
 
-Исходник: `digital_sales/models.py:151`.
+Исходник: `digital_sales/models.py:158`.
 
 Декораторы: `property`.
 
@@ -6951,7 +7023,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `BalanceMovement.save(self, *args, **kwargs)`
 
-Исходник: `digital_sales/models.py:194`.
+Исходник: `digital_sales/models.py:201`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -6959,7 +7031,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `BalanceMovement.delete(self, *args, **kwargs)`
 
-Исходник: `digital_sales/models.py:200`.
+Исходник: `digital_sales/models.py:207`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -6967,7 +7039,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `BuyerBalanceChat.__str__(self)`
 
-Исходник: `digital_sales/models.py:298`.
+Исходник: `digital_sales/models.py:305`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -7199,7 +7271,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 Одна долговечная очередь в существующем worker; неизвестный результат не повторяем.
 
-Импорты: `crypto`, `datetime`, `digital_shop.public`, `django.core.exceptions`, `django.db`, `django.db.models`, `django.utils`, `django.views.decorators.debug`, `models`, `request_models`, `request_replacement`, `supplier_operations`, `telegram_bots.access`, `telegram_bots.client`, `time`.
+Импорты: `crypto`, `datetime`, `digital_shop.public`, `django.core.exceptions`, `django.db`, `django.db.models`, `django.utils`, `django.views.decorators.debug`, `models`, `request_models`, `request_replacement`, `request_results`, `supplier_operations`, `telegram_bots.access`, `telegram_bots.client`, `time`.
 
 ### `input_prompt(row)`
 
@@ -7283,11 +7355,11 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `BuyerBalanceChat.objects.filter`, `BuyerBalanceChat.objects.filter(pk=row.chat_id, buyer__isnull=True, is_retail=True).exists`, `BuyerBalanceChat.objects.filter(pk=row.chat_id, buyer_id=row.buyer_id).exists`, `ValidationError`, `alternatives`, `alternatives(row.request).exists`, `decrypt`, `decrypt(row.encrypted_payload).get`, `row.kind.startswith`, `service.check_binding`, `service.config`, `service.staff_access`, `validate_staff_notice`.
+Статические вызовы: `BuyerBalanceChat.objects.filter`, `BuyerBalanceChat.objects.filter(pk=row.chat_id, buyer__isnull=True, is_retail=True).exists`, `BuyerBalanceChat.objects.filter(pk=row.chat_id, buyer_id=row.buyer_id).exists`, `ValidationError`, `alternatives`, `alternatives(row.request).exists`, `decrypt`, `decrypt(row.encrypted_payload).get`, `row.kind.startswith`, `service.check_binding`, `service.config`, `service.staff_access`, `validate_account_provider`, `validate_staff_notice`.
 
 ### `claim(owner)`
 
-Исходник: `digital_sales/request_delivery.py:168`.
+Исходник: `digital_sales/request_delivery.py:170`.
 
 Декораторы: `transaction.atomic`; `sensitive_variables()`.
 
@@ -7297,7 +7369,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `publish_one(client, owner)`
 
-Исходник: `digital_sales/request_delivery.py:234`.
+Исходник: `digital_sales/request_delivery.py:236`.
 
 Декораторы: `sensitive_variables()`.
 
@@ -7307,7 +7379,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `drain(client, owner, *, renew=lambda: None, limit=12, budget=8)`
 
-Исходник: `digital_sales/request_delivery.py:284`.
+Исходник: `digital_sales/request_delivery.py:286`.
 
 Короткая пачка вместо одной карточки за полный сетевой цикл; чужую аренду не используем.
 
@@ -7351,17 +7423,17 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `', '.join`, `'; '.join`, `AuditEvent.objects.create`, `CustomerRequest.objects.exclude`, `CustomerRequest.objects.exclude(state__in=['completed', 'cancelled']).order_by`, `CustomerRequest.objects.get`, `CustomerRequest.objects.select_for_update`, `CustomerRequest.objects.select_for_update().get`, `CustomerRequest.objects.select_for_update().select_related`, `CustomerRequest.objects.select_for_update().select_related('digital_order').get`, `CustomerRequestStaff.objects.filter`, `CustomerRequestStaff.objects.filter(private_chat_id=chat_id, active=True).select_related`, `CustomerRequestStaff.objects.filter(private_chat_id=chat_id, active=True).select_related('access').first`, `CustomerRequestStaff.objects.get_or_create`, `DigitalOrder.objects.select_for_update`, `DigitalOrder.objects.select_for_update().get`, `ValidationError`, `all`, `apply_replacement`, `attach`, `bool`, `callback.get`, `candidates_for`, `confirm_order`, `data.split`, `data.startswith`, `encrypt`, `handle_manual`, `int`, `len`, `menu`, `notice`, `order.references.all`, `parts[4].isascii`, `parts[4].isdecimal`, `prepare_result`, `re.fullmatch`, `re.match`, `refresh`, `request.refresh_from_db`, `request.save`, `save_draft`, `sensitive_variables`, `service.approve`, `service.await_staff_completion`, `service.button`, `service.can_create_sale`, `service.can_price_before_send`, `service.cancel_request`, `service.check_binding`, `service.enqueue`, `service.notify_staff`, `service.open_request`, `service.order_card`, `service.save_request_price`, `service.show_original`, `service.staff_access`, `session.save`, `source.get`, `text.startswith`, `timedelta`, `timezone.now`, `value.isascii`, `value.isdecimal`.
+Статические вызовы: `', '.join`, `'; '.join`, `AuditEvent.objects.create`, `CustomerRequest.objects.exclude`, `CustomerRequest.objects.exclude(state__in=['completed', 'cancelled']).order_by`, `CustomerRequest.objects.get`, `CustomerRequest.objects.select_for_update`, `CustomerRequest.objects.select_for_update().get`, `CustomerRequest.objects.select_for_update().select_related`, `CustomerRequest.objects.select_for_update().select_related('digital_order').get`, `CustomerRequestStaff.objects.filter`, `CustomerRequestStaff.objects.filter(private_chat_id=chat_id, active=True).select_related`, `CustomerRequestStaff.objects.filter(private_chat_id=chat_id, active=True).select_related('access').first`, `CustomerRequestStaff.objects.get_or_create`, `DigitalOrder.objects.select_for_update`, `DigitalOrder.objects.select_for_update().get`, `ValidationError`, `all`, `apply_replacement`, `attach`, `bool`, `callback.get`, `candidates_for`, `confirm_order`, `data.split`, `data.startswith`, `encrypt`, `handle_manual`, `int`, `len`, `menu`, `notice`, `order.references.all`, `parts[4].isascii`, `parts[4].isdecimal`, `prepare_result`, `re.fullmatch`, `re.match`, `refresh`, `request.refresh_from_db`, `request.save`, `save_customer_draft`, `sensitive_variables`, `service.approve`, `service.await_staff_completion`, `service.button`, `service.can_create_sale`, `service.can_price_before_send`, `service.cancel_request`, `service.check_binding`, `service.enqueue`, `service.notify_staff`, `service.open_request`, `service.order_card`, `service.save_request_price`, `service.show_original`, `service.staff_access`, `session.save`, `source.get`, `text.startswith`, `timedelta`, `timezone.now`, `value.isascii`, `value.isdecimal`.
 
 ### `ingest(update)`
 
-Исходник: `digital_sales/request_ingestion.py:157`.
+Исходник: `digital_sales/request_ingestion.py:163`.
 
 Декораторы: `sensitive_variables()`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `' '.join`, `AuditEvent.objects.create`, `BuyerBalanceChat.objects.select_related`, `BuyerBalanceChat.objects.select_related('buyer').filter`, `BuyerBalanceChat.objects.select_related('buyer').filter(pk=chat['id']).filter`, `BuyerBalanceChat.objects.select_related('buyer').filter(pk=chat['id']).filter(Q(buyer__isnull=False) | Q(is_retail=True)).first`, `CustomerRequest.objects.create`, `CustomerRequest.objects.filter`, `CustomerRequest.objects.filter(original_chat_id=chat['id'], original_message_id=source.get('message_id')).first`, `CustomerRequest.objects.select_for_update`, `CustomerRequest.objects.select_for_update().get`, `CustomerRequestMessage.objects.filter`, `CustomerRequestMessage.objects.filter(request=existing, kind='supplier_order', state='queued').first`, `CustomerRequestPrompt.objects.select_for_update`, `CustomerRequestPrompt.objects.select_for_update().filter`, `CustomerRequestPrompt.objects.select_for_update().filter(chat=binding, sender_id=sender['id'], active=True, expires_at__gt=timezone.now()).first`, `CustomerRequestPrompt.objects.select_related`, `CustomerRequestPrompt.objects.select_related('price_request').filter`, `CustomerRequestPrompt.objects.select_related('price_request').filter(chat=binding, sender_id=sender['id'], active=True, price_request__state='awaiting_price').first`, `CustomerRequestPrompt.objects.update_or_create`, `CustomerRequestRevision.objects.create`, `CustomerRequestRevision.objects.get_or_create`, `DigitalBot.objects.get`, `DigitalBot.objects.get(pk=1).username.casefold`, `Q`, `ValidationError`, `addressed.casefold`, `allowed_replies.add`, `ask_retail_price`, `bool`, `callback.get`, `chat.get`, `command.split`, `decrypt`, `decrypt(outgoing.encrypted_payload).get`, `encrypt`, `existing.save`, `filter`, `hashlib.sha256`, `hashlib.sha256(text.encode()).hexdigest`, `isinstance`, `len`, `money`, `outgoing.save`, `private`, `prompt.save`, `re.fullmatch`, `reply.get`, `request.save`, `sender.get`, `sensitive_variables`, `service.check_binding`, `service.config`, `service.enqueue`, `service.notify_staff`, `service.send_automatically`, `source.get`, `str`, `text.encode`, `text.lstrip`, `text.lstrip().startswith`, `text.strip`, `text.strip().casefold`, `text.strip().split`, `timedelta`, `timezone.now`, `type`, `update.get`, `waiting.save`.
+Статические вызовы: `' '.join`, `AuditEvent.objects.create`, `BuyerBalanceChat.objects.select_related`, `BuyerBalanceChat.objects.select_related('buyer').filter`, `BuyerBalanceChat.objects.select_related('buyer').filter(pk=chat['id']).filter`, `BuyerBalanceChat.objects.select_related('buyer').filter(pk=chat['id']).filter(Q(buyer__isnull=False) | Q(is_retail=True)).first`, `CustomerRequest.objects.create`, `CustomerRequest.objects.filter`, `CustomerRequest.objects.filter(original_chat_id=chat['id'], original_message_id=source.get('message_id')).first`, `CustomerRequest.objects.select_for_update`, `CustomerRequest.objects.select_for_update().get`, `CustomerRequestMessage.objects.filter`, `CustomerRequestMessage.objects.filter(request=existing, kind='supplier_order', state='queued').first`, `CustomerRequestPrompt.objects.select_for_update`, `CustomerRequestPrompt.objects.select_for_update().filter`, `CustomerRequestPrompt.objects.select_for_update().filter(chat=binding, sender_id=sender['id'], active=True, expires_at__gt=timezone.now()).first`, `CustomerRequestPrompt.objects.select_related`, `CustomerRequestPrompt.objects.select_related('price_request').filter`, `CustomerRequestPrompt.objects.select_related('price_request').filter(chat=binding, sender_id=sender['id'], active=True, price_request__state='awaiting_price').first`, `CustomerRequestPrompt.objects.update_or_create`, `CustomerRequestRevision.objects.create`, `CustomerRequestRevision.objects.get_or_create`, `DigitalBot.objects.get`, `DigitalBot.objects.get(pk=1).username.casefold`, `Q`, `ValidationError`, `addressed.casefold`, `allowed_replies.add`, `ask_retail_price`, `bool`, `callback.get`, `chat.get`, `command.split`, `command.startswith`, `decrypt`, `decrypt(outgoing.encrypted_payload).get`, `encrypt`, `existing.save`, `filter`, `hashlib.sha256`, `hashlib.sha256(text.encode()).hexdigest`, `isinstance`, `len`, `money`, `outgoing.save`, `private`, `prompt.save`, `re.fullmatch`, `reply.get`, `request.save`, `sender.get`, `sensitive_variables`, `service.check_binding`, `service.config`, `service.enqueue`, `service.notify_staff`, `service.send_automatically`, `source.get`, `str`, `text.encode`, `text.lstrip`, `text.lstrip().startswith`, `text.strip`, `text.strip().casefold`, `text.strip().split`, `timedelta`, `timezone.now`, `type`, `update.get`, `waiting.save`.
 
 ## `digital_sales/request_manual.py`
 
@@ -7457,11 +7529,11 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `CustomerResult`, `MONEY.search`, `ValidationError`, `any`, `checked`, `ord`, `re.escape`, `re.search`, `request.digital_order.references.values_list`, `result.parts`, `sensitive_variables`, `str`, `str(text).strip`, `tuple`, `value.splitlines`.
+Статические вызовы: `CustomerResult`, `MONEY.search`, `ValidationError`, `any`, `checked`, `ord`, `re.escape`, `re.search`, `request.digital_order.references.values_list`, `result.parts`, `sensitive_variables`, `str`, `str(text).strip`, `tuple`, `validate_account_provider`, `value.splitlines`.
 
 ### `finish(pk, revision, access, *, mode, text='')`
 
-Исходник: `digital_sales/request_manual.py:172`.
+Исходник: `digital_sales/request_manual.py:173`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`; `sensitive_variables()`.
 
@@ -7471,7 +7543,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `approved_result(request, sale)`
 
-Исходник: `digital_sales/request_manual.py:211`.
+Исходник: `digital_sales/request_manual.py:214`.
 
 Декораторы: `sensitive_variables()`.
 
@@ -7597,7 +7669,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-### `_processing_actor(request, actor=None)`
+### `_processing_actor(request, actor=None, *, permissions=())`
 
 Исходник: `digital_sales/request_matching.py:93`.
 
@@ -7608,17 +7680,25 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 Статические вызовы: `StaffBotAccess.objects.filter`, `StaffBotAccess.objects.filter(allowed=True, revoked_at__isnull=True, telegram_user_id__isnull=False).order_by`, `decrypt`, `decrypt(sent.encrypted_payload).get`, `request.deliveries.filter`, `request.deliveries.filter(kind='supplier_order').first`, `require`, `service.staff_access`.
 
-### `refresh(request, *, actor=None)`
+### `_complete_wholesale(request, order, *, actor=None)`
 
-Исходник: `digital_sales/request_matching.py:116`.
+Исходник: `digital_sales/request_matching.py:118`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `DigitalOrder.objects.select_for_update`, `DigitalOrder.objects.select_for_update().get`, `Notification.objects.filter`, `ValidationError`, `_processing_actor`, `encrypt`, `message.save`, `prepare_result`, `profile_compatible`, `request.save`, `save_draft`, `select_buyer`, `service.notify_staff`.
+Статические вызовы: `AuditEvent.objects.create`, `_processing_actor`, `confirm_order`, `request.refresh_from_db`, `service.can_create_sale`, `service.check_binding`, `transaction.atomic`.
 
-### `attach(request, order, *, method, actor=None)`
+### `refresh(request, *, actor=None, allow_auto_complete=True)`
 
-Исходник: `digital_sales/request_matching.py:144`.
+Исходник: `digital_sales/request_matching.py:138`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `DigitalOrder.objects.select_for_update`, `DigitalOrder.objects.select_for_update().get`, `Notification.objects.filter`, `ValidationError`, `_complete_wholesale`, `_processing_actor`, `encrypt`, `getattr`, `message.save`, `prepare_result`, `profile_compatible`, `request.save`, `save_draft`, `select_buyer`, `service.notify_staff`.
+
+### `attach(request, order, *, method, actor=None, allow_auto_complete=True)`
+
+Исходник: `digital_sales/request_matching.py:169`.
 
 Декораторы: `transaction.atomic`.
 
@@ -7628,7 +7708,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `cancel_from_supplier(order, event)`
 
-Исходник: `digital_sales/request_matching.py:160`.
+Исходник: `digital_sales/request_matching.py:185`.
 
 Переносим подтверждённую отмену в связанную заявку в транзакции приёма.
 
@@ -7636,7 +7716,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `_observe(order, event)`
 
-Исходник: `digital_sales/request_matching.py:198`.
+Исходник: `digital_sales/request_matching.py:223`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -7644,7 +7724,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `observe(order, event)`
 
-Исходник: `digital_sales/request_matching.py:239`.
+Исходник: `digital_sales/request_matching.py:264`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -7756,7 +7836,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `observe_replacement(request)`
 
-Исходник: `digital_sales/request_replacement.py:144`.
+Исходник: `digital_sales/request_replacement.py:145`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -7768,9 +7848,17 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 Импорты: `auto_pricing`, `crypto`, `digital_shop.public`, `django.core.exceptions`, `django.views.decorators.debug`, `request_media`.
 
-### `account_only(items)`
+### `validate_account_provider(text)`
 
 Исходник: `digital_sales/request_results.py:16`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `ValidationError`, `str`, `str(text).casefold`.
+
+### `account_only(items)`
+
+Исходник: `digital_sales/request_results.py:22`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -7778,7 +7866,7 @@ Offline-отчёт по умолчанию; рабочий GET требует о
 
 ### `bare_account_pair(text)`
 
-Исходник: `digital_sales/request_results.py:21`.
+Исходник: `digital_sales/request_results.py:27`.
 
 Декораторы: `sensitive_variables()`.
 
@@ -7788,7 +7876,7 @@ Xbox: одна строка почта;пароль, без свободного
 
 ### `credential_blocks(source, text)`
 
-Исходник: `digital_sales/request_results.py:30`.
+Исходник: `digital_sales/request_results.py:36`.
 
 Декораторы: `sensitive_variables()`.
 
@@ -7798,7 +7886,7 @@ Xbox: одна строка почта;пароль, без свободного
 
 ### `without_support_footer(text)`
 
-Исходник: `digital_sales/request_results.py:43`.
+Исходник: `digital_sales/request_results.py:49`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -7806,7 +7894,7 @@ Xbox: одна строка почта;пароль, без свободного
 
 ### `account_values(text)`
 
-Исходник: `digital_sales/request_results.py:48`.
+Исходник: `digital_sales/request_results.py:54`.
 
 Декораторы: `sensitive_variables()`.
 
@@ -7816,13 +7904,13 @@ Xbox: одна строка почта;пароль, без свободного
 
 ### `prepare_result(order, number)`
 
-Исходник: `digital_sales/request_results.py:101`.
+Исходник: `digital_sales/request_results.py:107`.
 
 Декораторы: `sensitive_variables()`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `CustomerResult`, `LABEL.search`, `ValidationError`, `account_only`, `account_values`, `accounts.append`, `any`, `bare_account_pair`, `bool`, `checked`, `context`, `decrypt`, `enumerate`, `event.parsed.get`, `events.append`, `field.partition`, `field.startswith`, `ids.append`, `int`, `intermediate_service_photos`, `len`, `merged.values`, `order.messages.filter`, `order.messages.filter(kind__in=['goods', 'data']).order_by`, `payload.get`, `re.fullmatch`, `re.search`, `re.split`, `result.parts`, `reversed`, `row.get`, `sensitive_variables`, `set`, `sorted`, `sum`, `text.strip`, `tuple`, `values.append`, `values.extend`, `versions.add`, `without_support_footer`.
+Статические вызовы: `CustomerResult`, `LABEL.search`, `ValidationError`, `account_only`, `account_values`, `accounts.append`, `any`, `bare_account_pair`, `bool`, `checked`, `context`, `decrypt`, `enumerate`, `event.parsed.get`, `events.append`, `field.partition`, `field.startswith`, `ids.append`, `int`, `intermediate_service_photos`, `len`, `merged.values`, `order.messages.filter`, `order.messages.filter(kind__in=['goods', 'data']).order_by`, `payload.get`, `re.fullmatch`, `re.search`, `re.split`, `result.parts`, `reversed`, `row.get`, `sensitive_variables`, `set`, `sorted`, `sum`, `text.strip`, `tuple`, `validate_account_provider`, `values.append`, `values.extend`, `versions.add`, `without_support_footer`.
 
 ## `digital_sales/request_service.py`
 
@@ -8038,11 +8126,11 @@ Xbox: одна строка почта;пароль, без свободного
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `'\n'.join`, `button`, `can_create_sale`, `order.price_calculation.get`, `order_card`, `rows.append`, `{'delivered': 'Данные отправлены заказчику.', 'delivery_uncertain': 'Результат отправки неизвестен. Проверьте чат покупателя перед повторной выдачей.', 'delivery_error': 'Выдача не доставлена. Проверьте доступ бота к чату покупателя.', 'delivery_review': 'Выдача остановлена: изменились привязка чата или состояние продажи.'}.get`.
+Статические вызовы: `'\n'.join`, `button`, `can_create_sale`, `order.price_calculation.get`, `order_card`, `rows.append`, `rows.insert`, `{'delivered': 'Данные отправлены заказчику.', 'delivery_uncertain': 'Результат отправки неизвестен. Проверьте чат покупателя перед повторной выдачей.', 'delivery_error': 'Выдача не доставлена. Проверьте доступ бота к чату покупателя.', 'delivery_review': 'Выдача остановлена: изменились привязка чата или состояние продажи.'}.get`.
 
 ### `cancel_request(request_id, revision, actor)`
 
-Исходник: `digital_sales/request_service.py:376`.
+Исходник: `digital_sales/request_service.py:380`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
@@ -8052,7 +8140,7 @@ Xbox: одна строка почта;пароль, без свободного
 
 ### `_queue_supplier_order(request, revision, *, actor=None, access=None, automatic=False)`
 
-Исходник: `digital_sales/request_service.py:399`.
+Исходник: `digital_sales/request_service.py:403`.
 
 Декораторы: `sensitive_variables()`.
 
@@ -8062,7 +8150,7 @@ Xbox: одна строка почта;пароль, без свободного
 
 ### `send_automatically(request_id, revision)`
 
-Исходник: `digital_sales/request_service.py:433`.
+Исходник: `digital_sales/request_service.py:437`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
@@ -8075,7 +8163,7 @@ Xbox: одна строка почта;пароль, без свободного
 
 ### `approve(request_id, revision, actor, *, access=None)`
 
-Исходник: `digital_sales/request_service.py:445`.
+Исходник: `digital_sales/request_service.py:449`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
@@ -8085,7 +8173,7 @@ Xbox: одна строка почта;пароль, без свободного
 
 ### `queue_release(request, sale)`
 
-Исходник: `digital_sales/request_service.py:456`.
+Исходник: `digital_sales/request_service.py:460`.
 
 Декораторы: `sensitive_variables()`.
 
@@ -8095,7 +8183,7 @@ Xbox: одна строка почта;пароль, без свободного
 
 ### `enqueue_result(request, result, *, replacement_id=None)`
 
-Исходник: `digital_sales/request_service.py:480`.
+Исходник: `digital_sales/request_service.py:484`.
 
 Декораторы: `sensitive_variables()`.
 
@@ -8105,7 +8193,7 @@ Xbox: одна строка почта;пароль, без свободного
 
 ### `completed_source(order, sale)`
 
-Исходник: `digital_sales/request_service.py:492`.
+Исходник: `digital_sales/request_service.py:496`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -8115,7 +8203,7 @@ Xbox: одна строка почта;пароль, без свободного
 
 Атомарный цифровой учёт поверх Sale: без физических запасов и кассовых проводок.
 
-Импорты: `api_import`, `auto_pricing`, `catalog.models`, `chat_balances`, `core.db_retry`, `customer_receipts`, `decimal`, `digital_prices.profiles`, `digital_shop.models`, `django.contrib.auth`, `django.core.exceptions`, `django.db`, `django.utils`, `ingestion`, `models`, `notifications`, `parser`, `presentation`, `request_replacement`, `request_service`, `sales.models`, `sales.services`.
+Импорты: `api_import`, `auto_pricing`, `catalog.models`, `chat_balances`, `core.db_retry`, `customer_receipts`, `decimal`, `digital_prices.profiles`, `digital_shop.models`, `django.contrib.auth`, `django.core.exceptions`, `django.db`, `django.utils`, `ingestion`, `models`, `notifications`, `parser`, `presentation`, `request_models`, `request_replacement`, `request_service`, `sales.models`, `sales.services`.
 
 ### `record_id(value)`
 
@@ -8205,9 +8293,19 @@ Xbox: одна строка почта;пароль, без свободного
 
 Статические вызовы: `AuditEvent.objects.create`, `Buyer.objects.get`, `DigitalOrder.objects.select_for_update`, `DigitalOrder.objects.select_for_update().get`, `ValidationError`, `_version`, `bool`, `money`, `order.save`, `require`.
 
-### `select_buyer(*, actor, order_id, revision, buyer_id=None, is_retail=False)`
+### `save_customer_draft(*, actor, order_id, revision, buyer_id, price, is_retail=False)`
 
 Исходник: `digital_sales/services.py:206`.
+
+Декораторы: `retry_database_lock`; `transaction.atomic`.
+
+Ручной ввод цены в боте или CRM может завершить уже выполненную оптовую заявку.
+
+Статические вызовы: `CustomerRequest.objects.select_for_update`, `CustomerRequest.objects.select_for_update().filter`, `CustomerRequest.objects.select_for_update().filter(digital_order_id=order_id).first`, `order.refresh_from_db`, `request_matching.profile_compatible`, `request_matching.refresh`, `request_service.check_binding`, `request_service.config`, `save_draft`, `transaction.atomic`.
+
+### `select_buyer(*, actor, order_id, revision, buyer_id=None, is_retail=False)`
+
+Исходник: `digital_sales/services.py:229`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
@@ -8217,17 +8315,17 @@ Xbox: одна строка почта;пароль, без свободного
 
 ### `confirm_order(*, actor, order_id, revision, complete_immediately=False)`
 
-Исходник: `digital_sales/services.py:237`.
+Исходник: `digital_sales/services.py:260`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
 Telegram явно запрашивает полное проведение; веб сохраняет прежний сценарий.
 
-Статические вызовы: `AuditEvent.objects.create`, `DigitalOrder.objects.select_for_update`, `DigitalOrder.objects.select_for_update().select_related`, `DigitalOrder.objects.select_for_update().select_related('buyer').get`, `PurchaseLine.objects.filter`, `PurchaseLine.objects.filter(digital_order=order).select_related`, `PurchaseLine.objects.filter(digital_order=order).select_related('intent__cart').first`, `Sale.objects.create`, `SaleCustomItem`, `SystemProduct.objects.filter`, `SystemProduct.objects.filter(kind=SystemProduct.Kind.DIGITAL_PRODUCT).exists`, `ValidationError`, `_version`, `allocate_price`, `complete_sale`, `enqueue_order`, `has_open_conflict`, `item.full_clean`, `item.save`, `money`, `normalized_items`, `order.price_calculation.get`, `order.save`, `order_signature`, `require`, `sale.full_clean`, `sale.save`, `sale_blocked`, `sum`, `timezone.now`, `timezone.now().isoformat`, `zip`.
+Статические вызовы: `AuditEvent.objects.create`, `DigitalOrder.objects.select_for_update`, `DigitalOrder.objects.select_for_update().select_related`, `DigitalOrder.objects.select_for_update().select_related('buyer').get`, `PurchaseLine.objects.filter`, `PurchaseLine.objects.filter(digital_order=order).select_related`, `PurchaseLine.objects.filter(digital_order=order).select_related('intent__cart').first`, `Sale.objects.create`, `SaleCustomItem`, `SystemProduct.objects.filter`, `SystemProduct.objects.filter(kind=SystemProduct.Kind.DIGITAL_PRODUCT).exists`, `ValidationError`, `_version`, `allocate_price`, `complete_sale`, `enqueue_order`, `has_open_conflict`, `item.full_clean`, `item.save`, `money`, `normalized_items`, `order.buyer.partner_for_sale`, `order.price_calculation.get`, `order.save`, `order_signature`, `require`, `sale.full_clean`, `sale.save`, `sale_blocked`, `sum`, `timezone.now`, `timezone.now().isoformat`, `zip`.
 
 ### `manual_sale(*, actor, supplier_id, buyer_id, items, price, creation_key, numbers=(), secret='', comment='', source_url='', is_retail=False)`
 
-Исходник: `digital_sales/services.py:307`.
+Исходник: `digital_sales/services.py:330`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
@@ -8237,7 +8335,7 @@ Telegram явно запрашивает полное проведение; ве
 
 ### `_sale_contract(order, sale)`
 
-Исходник: `digital_sales/services.py:340`.
+Исходник: `digital_sales/services.py:363`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -8245,7 +8343,7 @@ Telegram явно запрашивает полное проведение; ве
 
 ### `complete_sale(*, actor, sale_id)`
 
-Исходник: `digital_sales/services.py:356`.
+Исходник: `digital_sales/services.py:379`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
@@ -8255,7 +8353,7 @@ Telegram явно запрашивает полное проведение; ве
 
 ### `cancel_digital_sale(*, actor, sale_id, comment)`
 
-Исходник: `digital_sales/services.py:431`.
+Исходник: `digital_sales/services.py:454`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
@@ -8422,7 +8520,7 @@ Telegram явно запрашивает полное проведение; ве
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `', '.join`, `'; '.join`, `'\n'.join`, `Buyer.objects.order_by`, `DigitalOrder.objects.filter`, `DigitalOrder.objects.filter(state__in=['ready', 'review', 'goods', 'checklist']).prefetch_related`, `DigitalOrder.objects.filter(state__in=['ready', 'review', 'goods', 'checklist']).prefetch_related('references').order_by`, `DigitalOrder.objects.select_for_update`, `DigitalOrder.objects.select_for_update().get`, `ItemsField`, `ItemsField().clean`, `StaffConversation.objects.filter`, `StaffConversation.objects.filter(access=access).delete`, `StaffConversation.objects.filter(access=access, expires_at__gt=timezone.now()).first`, `StaffConversation.objects.update_or_create`, `ValidationError`, `_confirm_review`, `_version`, `buttons.append`, `callback.get`, `cancel_sale`, `card`, `confirm_fulfillment`, `confirm_order`, `data.split`, `data.startswith`, `getattr`, `ignore_incoming_order`, `int`, `isinstance`, `len`, `list`, `locals`, `message.get`, `order.references.values_list`, `order.refresh_from_db`, `order_number`, `parts[1].isdecimal`, `parts[2].isdecimal`, `parts[4].isdecimal`, `pending.delete`, `record_id`, `require`, `row.get`, `row.get_state_display`, `save_draft`, `select_buyer`, `timedelta`, `timezone.now`.
+Статические вызовы: `', '.join`, `'; '.join`, `'\n'.join`, `Buyer.objects.order_by`, `DigitalOrder.objects.filter`, `DigitalOrder.objects.filter(state__in=['ready', 'review', 'goods', 'checklist']).prefetch_related`, `DigitalOrder.objects.filter(state__in=['ready', 'review', 'goods', 'checklist']).prefetch_related('references').order_by`, `DigitalOrder.objects.select_for_update`, `DigitalOrder.objects.select_for_update().get`, `ItemsField`, `ItemsField().clean`, `StaffConversation.objects.filter`, `StaffConversation.objects.filter(access=access).delete`, `StaffConversation.objects.filter(access=access, expires_at__gt=timezone.now()).first`, `StaffConversation.objects.update_or_create`, `ValidationError`, `_confirm_review`, `_version`, `buttons.append`, `callback.get`, `cancel_sale`, `card`, `confirm_fulfillment`, `confirm_order`, `data.split`, `data.startswith`, `getattr`, `ignore_incoming_order`, `int`, `isinstance`, `len`, `list`, `locals`, `message.get`, `order.references.values_list`, `order.refresh_from_db`, `order_number`, `parts[1].isdecimal`, `parts[2].isdecimal`, `parts[4].isdecimal`, `pending.delete`, `record_id`, `require`, `row.get`, `row.get_state_display`, `save_customer_draft`, `select_buyer`, `timedelta`, `timezone.now`.
 
 ## `digital_sales/urls.py`
 
@@ -8434,11 +8532,11 @@ Telegram явно запрашивает полное проведение; ве
 
 Веб-формы цифрового учёта; секреты доступны только явным защищённым POST.
 
-Импорты: `api_import`, `api_views`, `balance_status`, `chat_balances`, `configuration`, `core.decorators`, `crypto`, `django.contrib`, `django.core.exceptions`, `django.core.paginator`, `django.db`, `django.db.models`, `django.http`, `django.shortcuts`, `django.utils`, `django.utils.dateparse`, `django.utils.http`, `django.views.decorators.cache`, `django.views.decorators.debug`, `django.views.decorators.http`, `ingestion`, `models`, `sales.services`, `telegram_bots.client`, `worker`.
+Импорты: `api_import`, `api_views`, `balance_status`, `chat_balances`, `configuration`, `core.decorators`, `crypto`, `django.contrib`, `django.core.exceptions`, `django.core.paginator`, `django.db`, `django.db.models`, `django.http`, `django.shortcuts`, `django.utils`, `django.utils.dateparse`, `django.utils.http`, `django.views.decorators.cache`, `django.views.decorators.debug`, `django.views.decorators.http`, `ingestion`, `models`, `partners.models`, `sales.services`, `telegram_bots.client`, `worker`.
 
 ### `_page(request, rows, key, size)`
 
-Исходник: `digital_sales/views.py:29`.
+Исходник: `digital_sales/views.py:30`.
 
 Независимая пагинация журналов сохраняет поисковые фильтры страницы.
 
@@ -8446,27 +8544,27 @@ Telegram явно запрашивает полное проведение; ве
 
 ### `dashboard(request)`
 
-Исходник: `digital_sales/views.py:45`.
+Исходник: `digital_sales/views.py:46`.
 
 Декораторы: `permission_required_all('digital_sales.view_digital_sales')`; `never_cache`; `require_http_methods(['GET'])`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `BalanceMovement.objects.select_related`, `BalanceMovement.objects.select_related('buyer', 'supplier', 'sale', 'actor').filter`, `BalanceMovement.objects.select_related('buyer', 'supplier', 'sale', 'actor').filter(Q() if reconciliation else Q(supplier__isnull=True)).order_by`, `BalanceObservation.objects.select_related`, `BalanceObservation.objects.select_related('supplier', 'message').order_by`, `Buyer.objects.select_related`, `DigitalOrder.objects.select_related`, `DigitalOrder.objects.select_related('buyer', 'supplier', 'sale', f'{REPLACEMENT_ORDER}__buyer', f'{REPLACEMENT_REQUEST_ORDER}__buyer', f'{REPLACEMENT_REQUEST_ORDER}__sale').prefetch_related`, `Notification.objects.select_related`, `Notification.objects.select_related('order', 'access__user').order_by`, `Q`, `Supplier.objects.all`, `_page`, `int`, `orders.filter`, `orders.filter(Q(buyer__name__icontains=query) | Q(items__icontains=query) | Q(references__number__icontains=query) | Q(sale__visible_id__icontains=query) | Q(**{f'{REPLACEMENT_SALE}__visible_id__icontains': query}) | Q(**{f'{REPLACEMENT_ORDER}__buyer__name__icontains': query})).distinct`, `parse_date`, `permission_required_all`, `render`, `request.GET.get`, `request.GET.get('buyer', '').isdecimal`, `request.user.has_perm`, `require_http_methods`, `supplier_balance_status`, `suppliers.append`.
+Статические вызовы: `BalanceMovement.objects.select_related`, `BalanceMovement.objects.select_related('buyer', 'supplier', 'sale', 'actor').filter`, `BalanceMovement.objects.select_related('buyer', 'supplier', 'sale', 'actor').filter(Q() if reconciliation else Q(supplier__isnull=True)).order_by`, `BalanceObservation.objects.select_related`, `BalanceObservation.objects.select_related('supplier', 'message').order_by`, `Buyer.objects.select_related`, `Buyer.objects.select_related('balance_chat', 'partner').prefetch_related`, `DigitalOrder.objects.select_related`, `DigitalOrder.objects.select_related('buyer', 'supplier', 'sale', f'{REPLACEMENT_ORDER}__buyer', f'{REPLACEMENT_REQUEST_ORDER}__buyer', f'{REPLACEMENT_REQUEST_ORDER}__sale').prefetch_related`, `Notification.objects.select_related`, `Notification.objects.select_related('order', 'access__user').order_by`, `Q`, `Supplier.objects.all`, `_page`, `int`, `orders.filter`, `orders.filter(Q(buyer__name__icontains=query) | Q(items__icontains=query) | Q(references__number__icontains=query) | Q(sale__visible_id__icontains=query) | Q(**{f'{REPLACEMENT_SALE}__visible_id__icontains': query}) | Q(**{f'{REPLACEMENT_ORDER}__buyer__name__icontains': query})).distinct`, `parse_date`, `permission_required_all`, `render`, `request.GET.get`, `request.GET.get('buyer', '').isdecimal`, `request.user.has_perm`, `require_http_methods`, `supplier_balance_status`, `suppliers.append`.
 
 ### `buyer_edit(request, pk=None)`
 
-Исходник: `digital_sales/views.py:89`.
+Исходник: `digital_sales/views.py:91`.
 
 Декораторы: `permission_required_all('digital_sales.manage_digital_buyers')`; `never_cache`; `require_http_methods(['GET', 'POST'])`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `AuditEvent.objects.create`, `form.is_valid`, `form.save`, `forms.BuyerForm`, `get_object_or_404`, `permission_required_all`, `redirect`, `render`, `require_http_methods`, `services.require`, `transaction.atomic`.
+Статические вызовы: `AuditEvent.objects.create`, `Partner.objects.select_for_update`, `Partner.objects.select_for_update().get`, `ValidationError`, `form.add_error`, `form.is_valid`, `form.save`, `forms.BuyerForm`, `get_object_or_404`, `partner.save`, `permission_required_all`, `redirect`, `render`, `require_http_methods`, `services.require`, `transaction.atomic`.
 
 ### `balance(request)`
 
-Исходник: `digital_sales/views.py:104`.
+Исходник: `digital_sales/views.py:117`.
 
 Декораторы: `permission_required_all('digital_sales.view_digital_sales')`; `never_cache`; `require_http_methods(['GET', 'POST'])`.
 
@@ -8476,7 +8574,7 @@ Telegram явно запрашивает полное проведение; ве
 
 ### `manual(request)`
 
-Исходник: `digital_sales/views.py:127`.
+Исходник: `digital_sales/views.py:140`.
 
 Декораторы: `sensitive_post_parameters('secret')`; `sensitive_variables()`; `permission_required_all('digital_sales.create_digital_sales', 'sales.create_sale')`; `never_cache`; `require_http_methods(['GET', 'POST'])`.
 
@@ -8486,17 +8584,17 @@ Telegram явно запрашивает полное проведение; ве
 
 ### `order_detail(request, pk)`
 
-Исходник: `digital_sales/views.py:148`.
+Исходник: `digital_sales/views.py:161`.
 
 Декораторы: `permission_required_all('digital_sales.view_digital_sales')`; `never_cache`; `require_http_methods(['GET', 'POST'])`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `'\n'.join`, `BalanceMovement.objects.none`, `DigitalOrder.objects.select_related`, `Q`, `SupplierMessage.objects.filter`, `SupplierMessage.objects.filter(Q(order=order) | Q(order_links__order=order)).distinct`, `SupplierMessage.objects.filter(supplier=order.supplier, order__isnull=True).order_by`, `_page`, `available`, `form.add_error`, `form.is_valid`, `forms.DraftForm`, `get_object_or_404`, `isinstance`, `movements.filter`, `order.audit.select_related`, `order.audit.select_related('actor').order_by`, `order.messages.all`, `order.refresh_from_db`, `order_context`, `permission_required_all`, `redirect`, `render`, `require_http_methods`, `row.get`, `sale_order.sale.digital_movements.all`, `services.save_draft`, `source_rows.defer`, `source_rows.defer('encrypted_payload').order_by`, `uuid.uuid4`.
+Статические вызовы: `'\n'.join`, `BalanceMovement.objects.none`, `DigitalOrder.objects.select_related`, `Q`, `SupplierMessage.objects.filter`, `SupplierMessage.objects.filter(Q(order=order) | Q(order_links__order=order)).distinct`, `SupplierMessage.objects.filter(supplier=order.supplier, order__isnull=True).order_by`, `_page`, `available`, `form.add_error`, `form.is_valid`, `forms.DraftForm`, `get_object_or_404`, `isinstance`, `movements.filter`, `order.audit.select_related`, `order.audit.select_related('actor').order_by`, `order.messages.all`, `order.refresh_from_db`, `order_context`, `permission_required_all`, `redirect`, `render`, `require_http_methods`, `row.get`, `sale_order.sale.digital_movements.all`, `services.save_customer_draft`, `source_rows.defer`, `source_rows.defer('encrypted_payload').order_by`, `uuid.uuid4`.
 
 ### `order_action(request, pk)`
 
-Исходник: `digital_sales/views.py:185`.
+Исходник: `digital_sales/views.py:198`.
 
 Декораторы: `sensitive_post_parameters('secret')`; `sensitive_variables()`; `permission_required_all('digital_sales.view_digital_sales')`; `require_POST`.
 
@@ -8506,7 +8604,7 @@ Telegram явно запрашивает полное проведение; ве
 
 ### `reveal(request, pk)`
 
-Исходник: `digital_sales/views.py:244`.
+Исходник: `digital_sales/views.py:257`.
 
 Декораторы: `sensitive_variables()`; `permission_required_all('digital_sales.view_digital_sales', 'digital_sales.view_digital_secrets')`; `never_cache`; `require_POST`.
 
@@ -8516,7 +8614,7 @@ Telegram явно запрашивает полное проведение; ве
 
 ### `download(request, pk, index)`
 
-Исходник: `digital_sales/views.py:259`.
+Исходник: `digital_sales/views.py:272`.
 
 Декораторы: `sensitive_variables()`; `permission_required_all('digital_sales.view_digital_sales', 'digital_sales.view_digital_secrets')`; `never_cache`; `require_POST`.
 
@@ -8526,7 +8624,7 @@ Telegram явно запрашивает полное проведение; ве
 
 ### `configuration(request)`
 
-Исходник: `digital_sales/views.py:277`.
+Исходник: `digital_sales/views.py:290`.
 
 Декораторы: `permission_required_all('digital_sales.configure_digital_bot')`; `never_cache`; `require_http_methods(['GET', 'POST'])`.
 
@@ -14216,7 +14314,7 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 Статические вызовы: `re.sub`, `re.sub('[<>:"/\\\\|?*\\x00-\\x1f]', '_', str(name or '')).strip`, `str`.
 
-### `CustomerSelectionForm.__init__(self, *args, allow_archived_initial=False, **kwargs)`
+### `CustomerSelectionForm.__init__(self, *args, allow_archived_initial=False, include_customers=True, **kwargs)`
 
 Исходник: `partners/customers.py:35`.
 
@@ -14226,7 +14324,7 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `CustomerSelectionForm.clean(self)`
 
-Исходник: `partners/customers.py:46`.
+Исходник: `partners/customers.py:49`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -14234,13 +14332,13 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `PartnerChoiceField.label_from_instance(self, partner)`
 
-Исходник: `partners/customers.py:59`.
+Исходник: `partners/customers.py:62`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
 ### `PartnerMultipleChoiceField.label_from_instance(self, partner)`
 
-Исходник: `partners/customers.py:64`.
+Исходник: `partners/customers.py:67`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -14282,7 +14380,7 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 Статические вызовы: `normalize_telegram`, `self.cleaned_data.get`.
 
-### `PartnerForm.__init__(self, *args, can_create_platform=False, **kwargs)`
+### `PartnerForm.__init__(self, *args, can_create_platform=False, can_edit_digital_buyers=False, **kwargs)`
 
 Исходник: `partners/forms.py:17`.
 
@@ -14292,11 +14390,11 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `PartnerForm.clean(self)`
 
-Исходник: `partners/forms.py:24`.
+Исходник: `partners/forms.py:26`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `data.get`, `self.add_error`, `super`, `super().clean`.
+Статические вызовы: `data.get`, `getattr`, `self.add_error`, `self.instance.buyer_set.exclude`, `self.instance.buyer_set.exclude(pk=getattr(data['digital_buyer'], 'pk', None)).exists`, `super`, `super().clean`.
 
 ## `partners/models.py`
 
@@ -14328,13 +14426,13 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `Partner.__str__(self)`
 
-Исходник: `partners/models.py:86`.
+Исходник: `partners/models.py:90`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
 ### `Partner.display_name(self)`
 
-Исходник: `partners/models.py:90`.
+Исходник: `partners/models.py:94`.
 
 Декораторы: `property`.
 
@@ -14344,7 +14442,7 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `Partner.telegram_chat_url(self)`
 
-Исходник: `partners/models.py:95`.
+Исходник: `partners/models.py:99`.
 
 Декораторы: `property`.
 
@@ -14354,7 +14452,7 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `Partner.clean(self)`
 
-Исходник: `partners/models.py:99`.
+Исходник: `partners/models.py:103`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -14362,7 +14460,7 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `Partner._normalize_telegram(self)`
 
-Исходник: `partners/models.py:103`.
+Исходник: `partners/models.py:107`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -14370,7 +14468,7 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `Partner.save(self, *args, **kwargs)`
 
-Исходник: `partners/models.py:111`.
+Исходник: `partners/models.py:115`.
 
 Декораторы: `transaction.atomic`.
 
@@ -14380,7 +14478,7 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `Partner.delete(self, *args, **kwargs)`
 
-Исходник: `partners/models.py:125`.
+Исходник: `partners/models.py:129`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -14390,7 +14488,7 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 Справочник партнёров: контакты и финансовые сведения проверяются отдельно.
 
-Импорты: `django`, `django.contrib`, `django.contrib.auth.decorators`, `django.core.exceptions`, `django.db`, `django.shortcuts`, `forms`, `models`.
+Импорты: `digital_sales.models`, `django`, `django.contrib`, `django.contrib.auth.decorators`, `django.core.exceptions`, `django.db`, `django.shortcuts`, `forms`, `models`.
 
 ### `partner_list(request)`
 
@@ -14414,7 +14512,7 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `partner_create(request)`
 
-Исходник: `partners/partner_views.py:30`.
+Исходник: `partners/partner_views.py:34`.
 
 Декораторы: `permission_required('partners.add_partner', raise_exception=True)`; `permission_required('partners.view_partner_contacts', raise_exception=True)`.
 
@@ -14424,7 +14522,7 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `partner_edit(request, pk)`
 
-Исходник: `partners/partner_views.py:36`.
+Исходник: `partners/partner_views.py:40`.
 
 Декораторы: `permission_required('partners.change_partner', raise_exception=True)`; `permission_required('partners.view_partner_contacts', raise_exception=True)`.
 
@@ -14434,11 +14532,11 @@ Partner, Supplier и SalesPlatform имеют разные роли; имя не
 
 ### `_edit(request, pk=None)`
 
-Исходник: `partners/partner_views.py:40`.
+Исходник: `partners/partner_views.py:44`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `Partner.objects.filter`, `Partner.objects.filter(creation_key=key).first`, `PartnerForm`, `PermissionDenied`, `SalesPlatformForm`, `all`, `form.add_error`, `form.cleaned_data.get`, `form.is_valid`, `form.save`, `forms.BooleanField`, `forms.BooleanField(required=False).clean`, `get_object_or_404`, `getattr`, `logger.info`, `messages.success`, `platform_form.is_valid`, `platform_form.save`, `redirect`, `render`, `request.POST.get`, `request.user.has_perm`, `transaction.atomic`.
+Статические вызовы: `AuditEvent.objects.create`, `Partner.objects.filter`, `Partner.objects.filter(creation_key=key).first`, `Partner.objects.select_for_update`, `Partner.objects.select_for_update().values_list`, `Partner.objects.select_for_update().values_list('digital_buyer_id', flat=True).get`, `PartnerForm`, `PermissionDenied`, `SalesPlatformForm`, `ValidationError`, `all`, `form.add_error`, `form.cleaned_data.get`, `form.is_valid`, `form.save`, `forms.BooleanField`, `forms.BooleanField(required=False).clean`, `get_object_or_404`, `getattr`, `hasattr`, `len`, `logger.info`, `messages.success`, `partner.buyer_set.exclude`, `partner.buyer_set.exclude(pk=partner.digital_buyer_id).exists`, `platform_form.is_valid`, `platform_form.save`, `redirect`, `render`, `request.POST.get`, `request.POST.getlist`, `request.user.has_perm`, `transaction.atomic`.
 
 ## `partners/platform_views.py`
 
@@ -17348,17 +17446,17 @@ Decimal-расчёт комиссии Avito по строке; комиссия 
 
 Импорты: `django`, `models`, `partners.customers`, `qr_payments`, `warehouse.form_defaults`, `warehouse.models`.
 
-### `SaleCreateForm.__init__(self, *args, imported_wholesale=False, imported_report=False, **kwargs)`
+### `SaleCreateForm.__init__(self, *args, imported_wholesale=False, imported_report=False, retail_only=False, **kwargs)`
 
 Исходник: `sales/forms.py:28`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `qr_payment_label`, `self.initial.get`, `self.order_fields`, `super`, `super().__init__`.
+Статические вызовы: `qr_payment_label`, `self.initial.get`, `self.initial.update`, `self.order_fields`, `super`, `super().__init__`.
 
 ### `SaleCreateForm.clean(self)`
 
-Исходник: `sales/forms.py:57`.
+Исходник: `sales/forms.py:66`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -18042,7 +18140,7 @@ Windows-исполнитель печати ярлыков. Подтверждё
 
 ### `SaleItemBase.effective_unit_price(self)`
 
-Исходник: `sales/models.py:430`.
+Исходник: `sales/models.py:433`.
 
 Декораторы: `property`.
 
@@ -18050,7 +18148,7 @@ Windows-исполнитель печати ярлыков. Подтверждё
 
 ### `SaleItemBase.price_adjustment_display(self)`
 
-Исходник: `sales/models.py:434`.
+Исходник: `sales/models.py:437`.
 
 Декораторы: `property`.
 
@@ -18060,7 +18158,7 @@ Windows-исполнитель печати ярлыков. Подтверждё
 
 ### `SaleItemBase.revenue_after_avito_commission(self)`
 
-Исходник: `sales/models.py:439`.
+Исходник: `sales/models.py:442`.
 
 Декораторы: `property`.
 
@@ -18068,7 +18166,7 @@ Windows-исполнитель печати ярлыков. Подтверждё
 
 ### `SaleItemBase.save(self, *args, **kwargs)`
 
-Исходник: `sales/models.py:442`.
+Исходник: `sales/models.py:445`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -18076,7 +18174,7 @@ Windows-исполнитель печати ярлыков. Подтверждё
 
 ### `SaleCustomItem.clean(self)`
 
-Исходник: `sales/models.py:525`.
+Исходник: `sales/models.py:528`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -18084,7 +18182,7 @@ Windows-исполнитель печати ярлыков. Подтверждё
 
 ### `SaleCustomItem.save(self, *args, **kwargs)`
 
-Исходник: `sales/models.py:537`.
+Исходник: `sales/models.py:540`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -18092,7 +18190,7 @@ Windows-исполнитель печати ярлыков. Подтверждё
 
 ### `SaleConsignmentItem.product(self)`
 
-Исходник: `sales/models.py:622`.
+Исходник: `sales/models.py:625`.
 
 Декораторы: `property`.
 
@@ -18100,7 +18198,7 @@ Windows-исполнитель печати ярлыков. Подтверждё
 
 ### `MarketOrderAttention.label(self)`
 
-Исходник: `sales/models.py:699`.
+Исходник: `sales/models.py:702`.
 
 Декораторы: `property`.
 
@@ -18110,7 +18208,7 @@ Windows-исполнитель печати ярлыков. Подтверждё
 
 ### `MarketOrderAttention.ack_label(self)`
 
-Исходник: `sales/models.py:703`.
+Исходник: `sales/models.py:706`.
 
 Декораторы: `property`.
 
@@ -18746,17 +18844,17 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 Статические вызовы: `((values['unit_price'] - values['unit_discount']) * quantity).quantize`, `Decimal`, `Decimal(str(raw_value)).quantize`, `ValidationError`, `_commission_enabled`, `calculate_avito_commission`, `int`, `label.capitalize`, `line.get`, `str`, `str(line.get('name') or '').strip`, `value.is_finite`, `values.update`.
 
-### `_sale_product_lines(lines)`
+### `_sale_product_lines(lines, *, allow_adjustments=True)`
 
 Исходник: `sales/services.py:194`.
 
 Сохраняет строки продажи; складской normalizer вызывается отдельно для каждой.
 
-Статические вызовы: `Decimal`, `Decimal(str(source.get('unit_discount') or 0)).quantize`, `ValidationError`, `discount.is_finite`, `line.update`, `normalise_product_lines`, `prepared.append`, `source.get`, `str`, `str(source.get('line_note') or '').strip`.
+Статические вызовы: `Decimal`, `ValidationError`, `adjustment.quantize`, `discount.is_finite`, `line.update`, `normalise_product_lines`, `prepared.append`, `source.get`, `str`, `str(source.get('line_note') or '').strip`.
 
 ### `_product_quantities(lines)`
 
-Исходник: `sales/services.py:211`.
+Исходник: `sales/services.py:214`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -18764,7 +18862,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `_prepare_manual_lines(lines, *, sale_type, note)`
 
-Исходник: `sales/services.py:221`.
+Исходник: `sales/services.py:224`.
 
 Определяет режим по фактическому составу, проверяя каждый входной тип.
 
@@ -18772,7 +18870,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `_validate_partner_debt(*, partner, sale_type, operation, total, received)`
 
-Исходник: `sales/services.py:264`.
+Исходник: `sales/services.py:267`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -18780,7 +18878,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `_validate_expense_received(operation, amount)`
 
-Исходник: `sales/services.py:273`.
+Исходник: `sales/services.py:276`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -18788,7 +18886,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `_line_commission_flags(lines, *, sale_type)`
 
-Исходник: `sales/services.py:283`.
+Исходник: `sales/services.py:286`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -18796,7 +18894,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `_commission_audit_snapshot(sale)`
 
-Исходник: `sales/services.py:294`.
+Исходник: `sales/services.py:297`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -18804,7 +18902,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `_set_extra_commissions(rows, extra_amount)`
 
-Исходник: `sales/services.py:312`.
+Исходник: `sales/services.py:315`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -18812,7 +18910,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `create_sale(*, actor, warehouse_id, price_type, sale_type, payment_method, lines, cash_received_amount=None, note='', external_prices=None, creation_key=None, partner_id=None, partner_name='', settlement_confirmation='')`
 
-Исходник: `sales/services.py:320`.
+Исходник: `sales/services.py:323`.
 
 Декораторы: `retry_database_lock`.
 
@@ -18822,7 +18920,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `create_market_sale(*, order, lines, external_prices)`
 
-Исходник: `sales/services.py:335`.
+Исходник: `sales/services.py:338`.
 
 Декораторы: `transaction.atomic`.
 
@@ -18832,7 +18930,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `_create_sale(*, actor, warehouse_id, price_type, sale_type, payment_method, lines, cash_received_amount=None, note='', external_prices=None, creation_key=None, partner_id=None, partner_name='', settlement_confirmation='', _direct_rows=None, _prepaid=Decimal('0.00'))`
 
-Исходник: `sales/services.py:353`.
+Исходник: `sales/services.py:356`.
 
 Декораторы: `transaction.atomic`.
 
@@ -18842,7 +18940,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `advance_order_status(*, actor, sale_id, next_status, _market=False)`
 
-Исходник: `sales/services.py:606`.
+Исходник: `sales/services.py:617`.
 
 Декораторы: `transaction.atomic`.
 
@@ -18852,7 +18950,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `set_sale_payment_method(*, actor, sale_id, payment_method)`
 
-Исходник: `sales/services.py:629`.
+Исходник: `sales/services.py:640`.
 
 Декораторы: `transaction.atomic`.
 
@@ -18862,7 +18960,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `mark_sale_paid(*, actor, sale_id, cash_received_amount=None, settlement_confirmation='', note=None, settlement_partner_id=None, payment_method=None, complete_direct_delivery=False)`
 
-Исходник: `sales/services.py:650`.
+Исходник: `sales/services.py:661`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
@@ -18872,7 +18970,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `update_sale_note(*, actor, sale_id, note)`
 
-Исходник: `sales/services.py:743`.
+Исходник: `sales/services.py:754`.
 
 Декораторы: `transaction.atomic`.
 
@@ -18882,7 +18980,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `change_sale_customer(*, actor, sale_id, partner_id)`
 
-Исходник: `sales/services.py:759`.
+Исходник: `sales/services.py:770`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
@@ -18892,7 +18990,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `edit_postpay_sale_items(*, actor, sale_id, lines, note=None, partner_id=None, partner_name=None)`
 
-Исходник: `sales/services.py:785`.
+Исходник: `sales/services.py:796`.
 
 Декораторы: `transaction.atomic`.
 
@@ -18902,7 +19000,7 @@ Read-only предпросмотр всех дефицитов тем же от�
 
 ### `cancel_sale(*, actor, sale_id, comment, _market=False, restore_stock=True)`
 
-Исходник: `sales/services.py:939`.
+Исходник: `sales/services.py:950`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
@@ -19208,17 +19306,17 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 Статические вызовы: `defaultdict`, `getattr`, `lots_by_product.values`, `lots_by_product[partner_id, kind, product.pk].append`, `model.objects.filter`, `model.objects.filter(quantity__gt=0, platform__partner__is_archived=False).select_related`, `options.extend`, `row['label'].casefold`, `sorted`, `sum`.
 
-### `_posted_initial_items(post)`
+### `_posted_initial_items(post, *, retail_only=False)`
 
 Исходник: `sales/views.py:148`.
 
 Сохраняет введённые строки при ошибке backend, без запросов на каждую строку.
 
-Статические вызовы: `_parse_lines`, `getattr`, `line.get`, `model.objects.filter`, `products.get`, `products.update`, `result.append`, `str`, `str(line['product_id']).isdecimal`.
+Статические вызовы: `_parse_lines`, `getattr`, `line.get`, `model.objects.filter`, `price_fields.extend`, `products.get`, `products.update`, `result.append`, `str`, `str(line['product_id']).isdecimal`.
 
 ### `sale_list(request)`
 
-Исходник: `sales/views.py:176`.
+Исходник: `sales/views.py:181`.
 
 Декораторы: `permission_required_any('sales.view_sales')`.
 
@@ -19228,7 +19326,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `_sale_list_page(request, state, title)`
 
-Исходник: `sales/views.py:180`.
+Исходник: `sales/views.py:185`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -19236,7 +19334,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_completed_list(request)`
 
-Исходник: `sales/views.py:188`.
+Исходник: `sales/views.py:193`.
 
 Декораторы: `permission_required_all('sales.view_sales', 'sales.view_completed_sales')`.
 
@@ -19246,7 +19344,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_cancelled_list(request)`
 
-Исходник: `sales/views.py:193`.
+Исходник: `sales/views.py:198`.
 
 Декораторы: `permission_required_any('sales.view_sales')`.
 
@@ -19256,7 +19354,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `_status_response(request, pk, success, message, status=200)`
 
-Исходник: `sales/views.py:197`.
+Исходник: `sales/views.py:202`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -19264,7 +19362,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_inline_status(request, pk)`
 
-Исходник: `sales/views.py:214`.
+Исходник: `sales/views.py:219`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.view_sales')`.
 
@@ -19274,17 +19372,17 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_create(request)`
 
-Исходник: `sales/views.py:253`.
+Исходник: `sales/views.py:258`.
 
 Декораторы: `permission_required_any('sales.create_sale')`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `Sale.objects.filter`, `Sale.objects.filter(consignment_report_id=report_id, created_by=request.user).first`, `SaleCreateForm`, `_consignment_options`, `_parse_lines`, `_posted_initial_items`, `_sale_destination`, `bool`, `complete_document_draft`, `create_report_sale`, `creator`, `draft.get`, `form.add_error`, `form.is_valid`, `messages.error`, `messages.success`, `partner_credit_preview`, `permission_required_any`, `redirect`, `render`, `report.get`, `request.GET.get`, `request.POST.get`, `request.session.get`, `request.session.pop`, `request.user.has_perm`, `str`, `trip_sale_create`, `uuid.UUID`, `uuid.uuid4`.
+Статические вызовы: `PermissionDenied`, `Sale.objects.filter`, `Sale.objects.filter(consignment_report_id=report_id, created_by=request.user).first`, `SaleCreateForm`, `_consignment_options`, `_parse_lines`, `_posted_initial_items`, `_sale_destination`, `bool`, `complete_document_draft`, `create_report_sale`, `creator`, `draft.get`, `form.add_error`, `form.is_valid`, `messages.error`, `messages.success`, `partner_credit_preview`, `permission_required_any`, `redirect`, `render`, `report.get`, `request.GET.get`, `request.POST.get`, `request.session.get`, `request.session.pop`, `request.user.has_perm`, `str`, `trip_sale_create`, `uuid.UUID`, `uuid.uuid4`.
 
 ### `sale_wholesale_import(request)`
 
-Исходник: `sales/views.py:330`.
+Исходник: `sales/views.py:344`.
 
 Декораторы: `permission_required_all('sales.create_sale', 'sales.import_wholesale_price')`.
 
@@ -19294,7 +19392,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_detail(request, pk)`
 
-Исходник: `sales/views.py:362`.
+Исходник: `sales/views.py:376`.
 
 Декораторы: `permission_required_any('sales.view_sale_detail')`.
 
@@ -19304,7 +19402,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_invoice(request, pk)`
 
-Исходник: `sales/views.py:444`.
+Исходник: `sales/views.py:458`.
 
 Декораторы: `require_GET`; `permission_required_any('sales.view_sale_detail')`.
 
@@ -19314,7 +19412,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_edit(request, pk)`
 
-Исходник: `sales/views.py:461`.
+Исходник: `sales/views.py:475`.
 
 Декораторы: `permission_required_any('sales.edit_unpaid_postpay_sale')`.
 
@@ -19324,7 +19422,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_advance(request, pk)`
 
-Исходник: `sales/views.py:518`.
+Исходник: `sales/views.py:532`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.advance_order_status')`.
 
@@ -19334,7 +19432,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_payment_method(request, pk)`
 
-Исходник: `sales/views.py:531`.
+Исходник: `sales/views.py:545`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.mark_sale_paid')`.
 
@@ -19344,7 +19442,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_mark_paid(request, pk)`
 
-Исходник: `sales/views.py:544`.
+Исходник: `sales/views.py:558`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.mark_sale_paid')`.
 
@@ -19354,7 +19452,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_note_update(request, pk)`
 
-Исходник: `sales/views.py:571`.
+Исходник: `sales/views.py:585`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.change_sale')`.
 
@@ -19364,7 +19462,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `sale_cancel(request, pk)`
 
-Исходник: `sales/views.py:586`.
+Исходник: `sales/views.py:600`.
 
 Декораторы: `require_POST`; `permission_required_any('sales.cancel_sale')`.
 
@@ -20024,11 +20122,11 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `', '.join`, `CD.objects.active`, `CD.objects.active().select_related`, `CD.objects.active().select_related('platform').prefetch_related`, `CD.objects.active().select_related('platform').prefetch_related('barcodes').order_by`, `CDWarehouseStock.objects.filter`, `CDWarehouseStock.objects.filter(cd_id__in=cd_ids).values`, `CDWarehouseStock.objects.filter(cd_id__in=cd_ids).values('cd_id').annotate`, `CDWarehouseStock.objects.filter(cd_id__in=cd_ids).values('cd_id').annotate(total=Sum('quantity')).values_list`, `CDWarehouseStock.objects.filter(quantity__gt=0, cd_id__in=cd_ids).values_list`, `CDWarehouseStock.objects.filter(quantity__gt=0, cd_id__in=cd_ids).values_list('cd_id', 'warehouse_id').order_by`, `CDWarehouseStock.objects.filter(warehouse_id=warehouse_id, cd_id__in=cd_ids).values_list`, `CDWarehouseStock.objects.values`, `CDWarehouseStock.objects.values('cd_id').annotate`, `CDWarehouseStock.objects.values('cd_id').annotate(total=Sum('quantity')).filter`, `CDWarehouseStock.objects.values('cd_id').annotate(total=Sum('quantity')).filter(total__gt=0).values_list`, `CDWarehouseStorageAssignment.objects.filter`, `CDWarehouseStorageAssignment.objects.filter(stock__warehouse_id=warehouse_id, stock__cd_id__in=cd_ids).order_by`, `CDWarehouseStorageAssignment.objects.filter(stock__warehouse_id=warehouse_id, stock__cd_id__in=cd_ids).order_by('stock__cd_id', 'position', 'id').values_list`, `JsonResponse`, `Sum`, `SystemProduct.objects.select_related`, `Tech.objects.active`, `Tech.objects.active().select_related`, `Tech.objects.active().select_related('product_type').prefetch_related`, `Tech.objects.active().select_related('product_type').prefetch_related('barcodes').order_by`, `TechWarehouseStock.objects.filter`, `TechWarehouseStock.objects.filter(quantity__gt=0, tech_id__in=tech_ids).values_list`, `TechWarehouseStock.objects.filter(quantity__gt=0, tech_id__in=tech_ids).values_list('tech_id', 'warehouse_id').order_by`, `TechWarehouseStock.objects.filter(tech_id__in=tech_ids).values`, `TechWarehouseStock.objects.filter(tech_id__in=tech_ids).values('tech_id').annotate`, `TechWarehouseStock.objects.filter(tech_id__in=tech_ids).values('tech_id').annotate(total=Sum('quantity')).values_list`, `TechWarehouseStock.objects.filter(warehouse_id=warehouse_id, tech_id__in=tech_ids).values_list`, `TechWarehouseStock.objects.values`, `TechWarehouseStock.objects.values('tech_id').annotate`, `TechWarehouseStock.objects.values('tech_id').annotate(total=Sum('quantity')).filter`, `TechWarehouseStock.objects.values('tech_id').annotate(total=Sum('quantity')).filter(total__gt=0).values_list`, `TechWarehouseStorageAssignment.objects.filter`, `TechWarehouseStorageAssignment.objects.filter(stock__warehouse_id=warehouse_id, stock__tech_id__in=tech_ids).order_by`, `TechWarehouseStorageAssignment.objects.filter(stock__warehouse_id=warehouse_id, stock__tech_id__in=tech_ids).order_by('stock__tech_id', 'position', 'id').values_list`, `Warehouse.objects.filter`, `Warehouse.objects.filter(pk=warehouse_id).exists`, `any`, `barcode_values`, `bool`, `cd_available.get`, `cd_locations.get`, `cd_locations.setdefault`, `cd_locations.setdefault(product_id, []).append`, `cd_warehouse_ids.get`, `cd_warehouse_ids.setdefault`, `cd_warehouse_ids.setdefault(product_id, []).append`, `cds.filter`, `dict`, `getattr`, `int`, `item.barcodes.all`, `len`, `list`, `next`, `permission_required_any`, `product.name.casefold`, `query.casefold`, `raw_items.split`, `request.GET.get`, `request.GET.get('context', '').strip`, `request.GET.get('items', '').strip`, `request.GET.get('q', '').strip`, `request.user.has_perm`, `requested_ids[product_type].add`, `requires_game_codes`, `results.extend`, `results.insert`, `search_product_querysets`, `selected_barcode`, `set`, `tech.filter`, `tech_available.get`, `tech_locations.get`, `tech_locations.setdefault`, `tech_locations.setdefault(product_id, []).append`, `tech_warehouse_ids.get`, `tech_warehouse_ids.setdefault`, `tech_warehouse_ids.setdefault(product_id, []).append`, `token.split`, `token.strip`.
+Статические вызовы: `', '.join`, `CD.objects.active`, `CD.objects.active().select_related`, `CD.objects.active().select_related('platform').prefetch_related`, `CD.objects.active().select_related('platform').prefetch_related('barcodes').order_by`, `CDWarehouseStock.objects.filter`, `CDWarehouseStock.objects.filter(cd_id__in=cd_ids).values`, `CDWarehouseStock.objects.filter(cd_id__in=cd_ids).values('cd_id').annotate`, `CDWarehouseStock.objects.filter(cd_id__in=cd_ids).values('cd_id').annotate(total=Sum('quantity')).values_list`, `CDWarehouseStock.objects.filter(quantity__gt=0, cd_id__in=cd_ids).values_list`, `CDWarehouseStock.objects.filter(quantity__gt=0, cd_id__in=cd_ids).values_list('cd_id', 'warehouse_id').order_by`, `CDWarehouseStock.objects.filter(warehouse_id=warehouse_id, cd_id__in=cd_ids).values_list`, `CDWarehouseStock.objects.values`, `CDWarehouseStock.objects.values('cd_id').annotate`, `CDWarehouseStock.objects.values('cd_id').annotate(total=Sum('quantity')).filter`, `CDWarehouseStock.objects.values('cd_id').annotate(total=Sum('quantity')).filter(total__gt=0).values_list`, `CDWarehouseStorageAssignment.objects.filter`, `CDWarehouseStorageAssignment.objects.filter(stock__warehouse_id=warehouse_id, stock__cd_id__in=cd_ids).order_by`, `CDWarehouseStorageAssignment.objects.filter(stock__warehouse_id=warehouse_id, stock__cd_id__in=cd_ids).order_by('stock__cd_id', 'position', 'id').values_list`, `JsonResponse`, `Sum`, `SystemProduct.objects.select_related`, `Tech.objects.active`, `Tech.objects.active().select_related`, `Tech.objects.active().select_related('product_type').prefetch_related`, `Tech.objects.active().select_related('product_type').prefetch_related('barcodes').order_by`, `TechWarehouseStock.objects.filter`, `TechWarehouseStock.objects.filter(quantity__gt=0, tech_id__in=tech_ids).values_list`, `TechWarehouseStock.objects.filter(quantity__gt=0, tech_id__in=tech_ids).values_list('tech_id', 'warehouse_id').order_by`, `TechWarehouseStock.objects.filter(tech_id__in=tech_ids).values`, `TechWarehouseStock.objects.filter(tech_id__in=tech_ids).values('tech_id').annotate`, `TechWarehouseStock.objects.filter(tech_id__in=tech_ids).values('tech_id').annotate(total=Sum('quantity')).values_list`, `TechWarehouseStock.objects.filter(warehouse_id=warehouse_id, tech_id__in=tech_ids).values_list`, `TechWarehouseStock.objects.values`, `TechWarehouseStock.objects.values('tech_id').annotate`, `TechWarehouseStock.objects.values('tech_id').annotate(total=Sum('quantity')).filter`, `TechWarehouseStock.objects.values('tech_id').annotate(total=Sum('quantity')).filter(total__gt=0).values_list`, `TechWarehouseStorageAssignment.objects.filter`, `TechWarehouseStorageAssignment.objects.filter(stock__warehouse_id=warehouse_id, stock__tech_id__in=tech_ids).order_by`, `TechWarehouseStorageAssignment.objects.filter(stock__warehouse_id=warehouse_id, stock__tech_id__in=tech_ids).order_by('stock__tech_id', 'position', 'id').values_list`, `Warehouse.objects.filter`, `Warehouse.objects.filter(pk=warehouse_id).exists`, `any`, `barcode_values`, `bool`, `cd_available.get`, `cd_locations.get`, `cd_locations.setdefault`, `cd_locations.setdefault(product_id, []).append`, `cd_warehouse_ids.get`, `cd_warehouse_ids.setdefault`, `cd_warehouse_ids.setdefault(product_id, []).append`, `cds.filter`, `dict`, `getattr`, `int`, `item.barcodes.all`, `len`, `list`, `next`, `permission_required_any`, `product.name.casefold`, `query.casefold`, `raw_items.split`, `request.GET.get`, `request.GET.get('context', '').strip`, `request.GET.get('items', '').strip`, `request.GET.get('q', '').strip`, `request.user.has_perm`, `requested_ids[product_type].add`, `requires_game_codes`, `results.extend`, `results.insert`, `sale_prices`, `search_product_querysets`, `selected_barcode`, `set`, `tech.filter`, `tech_available.get`, `tech_locations.get`, `tech_locations.setdefault`, `tech_locations.setdefault(product_id, []).append`, `tech_warehouse_ids.get`, `tech_warehouse_ids.setdefault`, `tech_warehouse_ids.setdefault(product_id, []).append`, `token.split`, `token.strip`.
 
 ### `supply_product_codes(request)`
 
-Исходник: `supplies/views.py:741`.
+Исходник: `supplies/views.py:745`.
 
 Декораторы: `require_POST`; `permission_required_any('supplies.add_supply', 'supplies.edit_accepted_supply')`.
 
@@ -20038,7 +20136,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `supply_product_weight(request)`
 
-Исходник: `supplies/views.py:752`.
+Исходник: `supplies/views.py:756`.
 
 Декораторы: `require_POST`; `permission_required_any('supplies.add_supply', 'supplies.edit_accepted_supply')`.
 
@@ -20048,7 +20146,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `supply_product_barcode(request)`
 
-Исходник: `supplies/views.py:776`.
+Исходник: `supplies/views.py:780`.
 
 Декораторы: `require_POST`; `permission_required('supplies.add_supply', raise_exception=True)`.
 
@@ -20114,17 +20212,17 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 Вызывается внутри атомарного приёма update с блокировкой конкретного бота.
 
-Статические вызовы: `BotDenied`, `StaffBotAccess.objects.filter`, `StaffBotAccess.objects.filter(bot=bot, telegram_user_id=telegram_id).exists`, `StaffBotLink.objects.select_related`, `StaffBotLink.objects.select_related('access').filter`, `StaffBotLink.objects.select_related('access').filter(access__bot=bot, token_hash=hashlib.sha256(token.encode()).hexdigest(), used_at__isnull=True, expires_at__gt=timezone.now()).first`, `access.save`, `check_access`, `hashlib.sha256`, `hashlib.sha256(token.encode()).hexdigest`, `isinstance`, `len`, `link.save`, `str`, `timezone.now`, `token.encode`.
+Статические вызовы: `BotDenied`, `StaffBotAccess.objects.filter`, `StaffBotAccess.objects.filter(bot=bot, telegram_user_id=telegram_id).exists`, `StaffBotLink.objects.select_related`, `StaffBotLink.objects.select_related('access').filter`, `StaffBotLink.objects.select_related('access').filter(access__bot=bot, token_hash=hashlib.sha256(token.encode()).hexdigest(), used_at__isnull=True, expires_at__gt=timezone.now()).first`, `StaffPriceConversation.objects.filter`, `StaffPriceConversation.objects.filter(access=access).delete`, `access.save`, `check_access`, `hashlib.sha256`, `hashlib.sha256(token.encode()).hexdigest`, `isinstance`, `len`, `link.save`, `str`, `timezone.now`, `token.encode`.
 
 ### `set_employee_access(actor, bot, user, allowed)`
 
-Исходник: `telegram_bots/access.py:98`.
+Исходник: `telegram_bots/access.py:99`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `Permission.objects.get`, `StaffBot.objects.select_for_update`, `StaffBot.objects.select_for_update().get`, `StaffBotAccess.objects.get_or_create`, `access.save`, `access.staffbotlink_set.filter`, `link.save`, `timezone.now`, `user.user_permissions.add`.
+Статические вызовы: `Permission.objects.get`, `StaffBot.objects.select_for_update`, `StaffBot.objects.select_for_update().get`, `StaffBotAccess.objects.get_or_create`, `StaffPriceConversation.objects.filter`, `StaffPriceConversation.objects.filter(access=access).delete`, `access.save`, `access.staffbotlink_set.filter`, `link.save`, `timezone.now`, `user.user_permissions.add`.
 
 ## `telegram_bots/apps.py`
 
@@ -20298,6 +20396,46 @@ Bot API: повтор чтения после разрыва; отправки �
 
 Статические вызовы: `TelegramError`, `client.call`, `health.progress`, `isinstance`, `keep_running`, `me.get`, `min`, `renew`, `stop.is_set`, `stop.wait`, `str`, `str(me.get('username', '')).lower`, `username.lower`, `webhook.get`.
 
+## `telegram_bots/consignment_prices.py`
+
+Подготовка и сохранение вознаграждений по активным партиям реализации.
+
+Импорты: `consignment.services`, `django.core.exceptions`, `django.db`.
+
+### `snapshot(product, *, lock=False)`
+
+Исходник: `telegram_bots/consignment_prices.py:12`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `platform['lots'].append`, `platforms.setdefault`, `platforms.values`, `product.consignment_stocks.filter`, `product.consignment_stocks.filter(quantity__gt=0).select_related`, `row['name'].casefold`, `sorted`, `stocks.order_by`, `stocks.select_for_update`, `str`.
+
+### `is_playbox(platform)`
+
+Исходник: `telegram_bots/consignment_prices.py:26`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `platform['name'].strip`, `platform['name'].strip().casefold`.
+
+### `describe(platforms)`
+
+Исходник: `telegram_bots/consignment_prices.py:30`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `', '.join`, `'\n'.join`, `dict.fromkeys`, `enumerate`, `lines.append`.
+
+### `save(*, user, model, state, amounts, expected_wholesale=None)`
+
+Исходник: `telegram_bots/consignment_prices.py:39`.
+
+Декораторы: `transaction.atomic`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `ValidationError`, `model.objects.active`, `model.objects.active().select_for_update`, `model.objects.active().select_for_update().filter`, `model.objects.active().select_for_update().filter(pk=state.product_id).first`, `snapshot`, `update_consignment_reward`, `user.has_perm`, `zip`.
+
 ## `telegram_bots/documents.py`
 
 Тонкий адаптер существующего Excel; формулы и отбор товаров остаются в price.excel.
@@ -20350,7 +20488,7 @@ Bot API: повтор чтения после разрыва; отправки �
 
 ### `_positive_id(value)`
 
-Исходник: `telegram_bots/handlers.py:14`.
+Исходник: `telegram_bots/handlers.py:15`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -20358,7 +20496,7 @@ Bot API: повтор чтения после разрыва; отправки �
 
 ### `_private_context(update)`
 
-Исходник: `telegram_bots/handlers.py:18`.
+Исходник: `telegram_bots/handlers.py:19`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -20366,7 +20504,7 @@ Bot API: повтор чтения после разрыва; отправки �
 
 ### `_request_job(bot, access, receipt, chat_id, *, function, **target)`
 
-Исходник: `telegram_bots/handlers.py:33`.
+Исходник: `telegram_bots/handlers.py:34`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -20374,7 +20512,7 @@ Bot API: повтор чтения после разрыва; отправки �
 
 ### `_request_price(bot, access, warehouse_id, receipt, chat_id)`
 
-Исходник: `telegram_bots/handlers.py:43`.
+Исходник: `telegram_bots/handlers.py:44`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -20382,7 +20520,7 @@ Bot API: повтор чтения после разрыва; отправки �
 
 ### `_request_supplier_templates(bot, access, supplier_id, receipt, chat_id)`
 
-Исходник: `telegram_bots/handlers.py:51`.
+Исходник: `telegram_bots/handlers.py:52`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -20390,15 +20528,15 @@ Bot API: повтор чтения после разрыва; отправки �
 
 ### `_dispatch(bot, update, receipt)`
 
-Исходник: `telegram_bots/handlers.py:62`.
+Исходник: `telegram_bots/handlers.py:63`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
-Статические вызовы: `BotDenied`, `StaffConversation.objects.filter`, `StaffConversation.objects.filter(access=access, expires_at__gt=timezone.now()).exists`, `Supplier.objects.order_by`, `Warehouse.objects.order_by`, `_positive_id`, `_private_context`, `_request_price`, `_request_supplier_templates`, `authorize`, `callback.get`, `check_function_access`, `consume_link`, `data.split`, `data.startswith`, `digital_price_handle`, `int`, `isinstance`, `len`, `list`, `main_menu`, `message.get`, `sender.get`, `supplier_menu`, `text.split`, `text.split(' ', 1)[1].strip`, `text.startswith`, `timezone.now`, `value.isascii`, `value.isdecimal`, `warehouse_menu`, `wholesale_control`.
+Статические вызовы: `BotDenied`, `StaffConversation.objects.filter`, `StaffConversation.objects.filter(access=access, expires_at__gt=timezone.now()).exists`, `Supplier.objects.order_by`, `Warehouse.objects.order_by`, `_positive_id`, `_private_context`, `_request_price`, `_request_supplier_templates`, `authorize`, `bool`, `callback.get`, `check_function_access`, `consume_link`, `data.split`, `data.startswith`, `digital_price_handle`, `int`, `isinstance`, `len`, `list`, `main_menu_reply`, `message.get`, `product_prices.clear`, `product_prices.handle`, `sender.get`, `supplier_menu`, `text.split`, `text.split(' ', 1)[1].strip`, `text.startswith`, `text.strip`, `text.strip().split`, `text.strip().split(' ', 1)[0].split`, `timezone.now`, `value.isascii`, `value.isdecimal`, `warehouse_menu`, `wholesale_control`.
 
 ### `accept_update(bot_id, update)`
 
-Исходник: `telegram_bots/handlers.py:129`.
+Исходник: `telegram_bots/handlers.py:133`.
 
 Декораторы: `retry_database_lock`; `transaction.atomic`.
 
@@ -20560,23 +20698,31 @@ Bot API: повтор чтения после разрыва; отправки �
 
 ### `main_menu(user)`
 
-Исходник: `telegram_bots/menu.py:36`.
+Исходник: `telegram_bots/menu.py:40`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
 Статические вызовы: `FUNCTIONS.values`, `item.allowed`.
 
+### `main_menu_reply(user, *, notice='')`
+
+Исходник: `telegram_bots/menu.py:46`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `main_menu`.
+
 ### `screen_reply(reply, message, callback)`
 
-Исходник: `telegram_bots/menu.py:42`.
+Исходник: `telegram_bots/menu.py:53`.
 
 Добавляет навигацию к ответу; действия и проверки прав остаются в обработчиках.
 
-Статические вызовы: `bool`, `button.get`, `callback.get`, `data.startswith`, `isinstance`, `list`, `message.get`, `message.get('text', '').split`, `navigation.append`, `reply.get`, `reply.get('reply_markup', {}).get`, `rows.append`, `type`.
+Статические вызовы: `bool`, `button.get`, `callback.get`, `data.startswith`, `isinstance`, `list`, `message.get`, `message.get('text', '').strip`, `message.get('text', '').strip().split`, `message.get('text', '').strip().split(' ', 1)[0].split`, `navigation.append`, `reply.get`, `reply.get('reply_markup', {}).get`, `rows.append`, `type`.
 
 ### `supplier_label(supplier, user)`
 
-Исходник: `telegram_bots/menu.py:74`.
+Исходник: `telegram_bots/menu.py:86`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -20584,7 +20730,7 @@ Bot API: повтор чтения после разрыва; отправки �
 
 ### `supplier_menu(suppliers, user)`
 
-Исходник: `telegram_bots/menu.py:78`.
+Исходник: `telegram_bots/menu.py:90`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -20592,7 +20738,7 @@ Bot API: повтор чтения после разрыва; отправки �
 
 ### `warehouse_menu(warehouses)`
 
-Исходник: `telegram_bots/menu.py:84`.
+Исходник: `telegram_bots/menu.py:96`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -20615,6 +20761,128 @@ Bot API: повтор чтения после разрыва; отправки �
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
 Статические вызовы: `ERROR_LABELS.get`, `Max`, `StaffBot.objects.filter`, `StaffBot.objects.filter(code='staff').first`, `StaffBotJob.objects.filter`, `StaffBotJob.objects.filter(bot=bot, state='done').aggregate`, `StaffBotJob.objects.filter(bot=bot, state__in=['error', 'uncertain', 'partial']).exists`, `StaffBotJob.objects.filter(bot=bot, state__in=['queued', 'generating', 'sending']).first`, `job.get_state_display`.
+
+## `telegram_bots/product_prices.py`
+
+Изменение оптовой цены и цены Avito в личном диалоге CRM-бота.
+
+Импорты: `catalog.models`, `datetime`, `decimal`, `django.core.exceptions`, `django.utils`, `menu`, `models`, `pricing.services`.
+
+### `clear(access)`
+
+Исходник: `telegram_bots/product_prices.py:29`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `StaffPriceConversation.objects.filter`, `StaffPriceConversation.objects.filter(access=access).delete`.
+
+### `_reply(text, buttons=())`
+
+Исходник: `telegram_bots/product_prices.py:33`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+### `_normalize(value)`
+
+Исходник: `telegram_bots/product_prices.py:39`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `' '.join`, `value.casefold`, `value.casefold().replace`, `value.casefold().replace('ё', 'е').split`.
+
+### `_in_stock(model)`
+
+Исходник: `telegram_bots/product_prices.py:43`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `model.objects.active`, `model.objects.active().filter`, `model.objects.active().filter(warehouse_stocks__quantity__gt=0).distinct`.
+
+### `_find(query)`
+
+Исходник: `telegram_bots/product_prices.py:48`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `MODELS.items`, `_in_stock`, `_in_stock(model).order_by`, `_in_stock(model).order_by().values_list`, `_in_stock(model).order_by().values_list('pk', 'name', 'sku').iterator`, `_normalize`, `all`, `matches.append`, `normalized_name.startswith`, `query.split`, `sorted`.
+
+### `_search(state, text)`
+
+Исходник: `telegram_bots/product_prices.py:61`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `_find`, `_normalize`, `_reply`, `enumerate`, `kind.upper`, `rows.append`, `secrets.token_hex`, `state.save`.
+
+### `_price_display(value)`
+
+Исходник: `telegram_bots/product_prices.py:76`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+### `_pick(state, data, user)`
+
+Исходник: `telegram_bots/product_prices.py:80`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `_in_stock`, `_in_stock(MODELS[kind]).filter`, `_in_stock(MODELS[kind]).filter(pk=pk).first`, `_price_display`, `_reply`, `buttons.insert`, `data[len(PICK):].partition`, `int`, `len`, `product.consignment_stocks.filter`, `product.consignment_stocks.filter(quantity__gt=0).exists`, `range`, `state.save`, `str`, `tuple`, `user.has_perm`.
+
+### `_amounts(text, count)`
+
+Исходник: `telegram_bots/product_prices.py:104`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `Decimal`, `PRICE_FORMAT.fullmatch`, `all`, `len`, `text.split`, `value.replace`.
+
+### `_reward_prompt(platforms)`
+
+Исходник: `telegram_bots/product_prices.py:111`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `consignment_prices.describe`.
+
+### `_offer_reply(state, notice='')`
+
+Исходник: `telegram_bots/product_prices.py:119`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `', '.join`, `'\n\n'.join`, `Decimal`, `_price_display`, `_reply`, `consignment_prices.is_playbox`, `details.append`, `filter`.
+
+### `_save_rewards(access, user, state, amounts, *, wholesale=None)`
+
+Исходник: `telegram_bots/product_prices.py:136`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `clear`, `consignment_prices.save`, `main_menu_reply`.
+
+### `_reward_input(access, user, state, text)`
+
+Исходник: `telegram_bots/product_prices.py:147`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `Decimal`, `_amounts`, `_offer_reply`, `_reply`, `_reward_prompt`, `_save_rewards`, `consignment_prices.is_playbox`, `len`.
+
+### `_reward_action(access, user, state, data)`
+
+Исходник: `telegram_bots/product_prices.py:167`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `Decimal`, `MODELS[state.product_kind].objects.active`, `MODELS[state.product_kind].objects.active().filter`, `MODELS[state.product_kind].objects.active().filter(pk=state.product_id).first`, `_reply`, `_reward_prompt`, `_save_rewards`, `consignment_prices.describe`, `consignment_prices.is_playbox`, `consignment_prices.snapshot`, `data.rsplit`, `data.startswith`, `len`, `state.rewards.get`, `state.save`, `user.has_perm`.
+
+### `handle(access, user, text, data, *, is_callback)`
+
+Исходник: `telegram_bots/product_prices.py:196`.
+
+Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
+
+Статические вызовы: `PRODUCT_PRICES.allowed`, `StaffPriceConversation.objects.create`, `StaffPriceConversation.objects.filter`, `StaffPriceConversation.objects.filter(access=access, expires_at__gt=timezone.now()).first`, `_amounts`, `_offer_reply`, `_pick`, `_price_display`, `_reply`, `_reward_action`, `_reward_input`, `_search`, `clear`, `consignment_prices.snapshot`, `data.startswith`, `isinstance`, `main_menu_reply`, `state.save`, `str`, `text.lstrip`, `text.lstrip().startswith`, `text.strip`, `timedelta`, `timezone.now`, `update_product_prices`, `user.has_perm`.
 
 ## `telegram_bots/recovery.py`
 
@@ -21392,7 +21660,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 Статические вызовы: `CD.objects.active`, `CD.objects.active().select_related`, `CD.objects.active().select_related('platform').order_by`, `CD.objects.none`, `CDWarehouseStock.objects.filter`, `CDWarehouseStock.objects.filter(warehouse=warehouse).prefetch_related`, `CDWarehouseStorageAssignment.objects.select_related`, `CDWarehouseStorageAssignment.objects.select_related('location').order_by`, `Prefetch`, `ProductFilterState`, `Tech.objects.active`, `Tech.objects.active().select_related`, `Tech.objects.active().select_related('brand', 'product_type').order_by`, `Tech.objects.none`, `TechWarehouseStock.objects.filter`, `TechWarehouseStock.objects.filter(warehouse=warehouse).prefetch_related`, `TechWarehouseStorageAssignment.objects.select_related`, `TechWarehouseStorageAssignment.objects.select_related('location').order_by`, `_totals`, `cd_consignment.get`, `cd_groups.items`, `cd_groups[product.platform].append`, `cd_locations.get`, `cd_products.filter`, `cd_quantities.get`, `cd_quantities.items`, `defaultdict`, `filter_product_querysets`, `list`, `products.filter`, `requested_quantities.get`, `sorted`, `storage_location_product_ids`, `storage_locations_for_stock`, `tech_consignment.get`, `tech_groups.items`, `tech_groups[product.product_type].append`, `tech_locations.get`, `tech_products.filter`, `tech_quantities.get`, `tech_quantities.items`.
 
-### `global_stock_context(*, include_cd=True, include_tech=True, query='', filters=None)`
+### `global_stock_context(*, include_cd=True, include_tech=True, query='', filters=None, physical_only=False)`
 
 Исходник: `warehouse/views.py:130`.
 
@@ -21402,7 +21670,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `global_stock(request)`
 
-Исходник: `warehouse/views.py:219`.
+Исходник: `warehouse/views.py:220`.
 
 Декораторы: `permission_required_any('warehouse.view_global_stock', 'catalog.view_cd', 'catalog.view_tech')`.
 
@@ -21412,7 +21680,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `warehouse_detail(request, pk)`
 
-Исходник: `warehouse/views.py:238`.
+Исходник: `warehouse/views.py:240`.
 
 Декораторы: `permission_required_any('warehouse.view_warehouse_stock', 'catalog.view_cd', 'catalog.view_tech')`.
 
@@ -21422,7 +21690,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `storage_location_autocomplete(request, pk)`
 
-Исходник: `warehouse/views.py:288`.
+Исходник: `warehouse/views.py:290`.
 
 Декораторы: `require_GET`; `permission_required_any('warehouse.view_warehouse_stock', 'catalog.view_cd', 'catalog.view_tech', 'catalog.view_nomenclature')`.
 
@@ -21432,7 +21700,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `storage_location_update(request, pk, product_type, product_id)`
 
-Исходник: `warehouse/views.py:304`.
+Исходник: `warehouse/views.py:306`.
 
 Декораторы: `require_POST`; `permission_required_any('warehouse.change_storage_location')`.
 
@@ -21442,7 +21710,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `_parse_lines(post)`
 
-Исходник: `warehouse/views.py:329`.
+Исходник: `warehouse/views.py:331`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -21450,7 +21718,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `_requested_quantities(post)`
 
-Исходник: `warehouse/views.py:365`.
+Исходник: `warehouse/views.py:367`.
 
 Возвращает введённые количества для повторного показа формы с ошибкой.
 
@@ -21458,7 +21726,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `transfer_list(request)`
 
-Исходник: `warehouse/views.py:388`.
+Исходник: `warehouse/views.py:390`.
 
 Декораторы: `permission_required_any('warehouse.view_transfers')`.
 
@@ -21468,7 +21736,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `transfer_start(request)`
 
-Исходник: `warehouse/views.py:407`.
+Исходник: `warehouse/views.py:409`.
 
 Декораторы: `permission_required_any('warehouse.create_transfer')`.
 
@@ -21478,7 +21746,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `_transfer_destination(request, transfer)`
 
-Исходник: `warehouse/views.py:415`.
+Исходник: `warehouse/views.py:417`.
 
 Подробности реализации — в исходнике; бизнес-сценарий определяет модуль и вызывающий сервис.
 
@@ -21486,7 +21754,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `transfer_detail(request, pk)`
 
-Исходник: `warehouse/views.py:428`.
+Исходник: `warehouse/views.py:430`.
 
 Декораторы: `permission_required_any('warehouse.view_transfers')`.
 
@@ -21496,7 +21764,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `transfer_create(request, source_pk)`
 
-Исходник: `warehouse/views.py:469`.
+Исходник: `warehouse/views.py:471`.
 
 Декораторы: `permission_required_any('warehouse.create_transfer')`.
 
@@ -21506,7 +21774,7 @@ HTTP-обработчики: доступ, формы, вызов сервисо
 
 ### `transfer_advance(request, pk)`
 
-Исходник: `warehouse/views.py:512`.
+Исходник: `warehouse/views.py:514`.
 
 Декораторы: `require_POST`; `permission_required_any('warehouse.mark_transfer_assembled', 'warehouse.mark_transfer_shipped', 'warehouse.mark_transfer_accepted')`.
 

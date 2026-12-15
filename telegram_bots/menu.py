@@ -24,13 +24,17 @@ DIGITAL = BotFunction('digital_sales', 'Цифровые продажи',
 WHOLESALE_CONTROL = BotFunction('wholesale_bot_control', 'Оптовый бот: вкл / выкл',
     ('wholesale_bot.configure_wholesale_bot',))
 DIGITAL_PRICES = BotFunction('digital_price_images', 'Прайс цифровых товаров', ('digital_prices.download_prices',))
+PRODUCT_PRICES = BotFunction('product_prices', 'Изменить цену товара',
+    ('pricing.view_pricing', 'pricing.change_wholesale_price', 'pricing.change_retail_price'))
 BUYER_BALANCE = BotFunction('digital_buyer_balance', 'Отправить баланс покупателю',
     ('digital_sales.view_digital_sales', 'digital_sales.manage_digital_buyers', 'digital_sales.telegram_digital_sales'))
 SUPPLIER_BALANCE = BotFunction('digital_supplier_balance', 'Баланс у поставщика',
     ('digital_sales.view_digital_sales', 'digital_sales.view_digital_reconciliation', 'digital_sales.telegram_digital_sales'))
 # Старые идентификаторы сохраняются для безопасного ответа на уже отправленные кнопки.
 RETIRED_DIGITAL_FUNCTIONS = (DIGITAL, BUYER_BALANCE, SUPPLIER_BALANCE)
-FUNCTIONS = {item.code: item for item in (WHOLESALE, SUPPLIER_TEMPLATES, WHOLESALE_CONTROL, DIGITAL_PRICES)}
+FUNCTIONS = {item.code: item for item in (
+    WHOLESALE, SUPPLIER_TEMPLATES, WHOLESALE_CONTROL, DIGITAL_PRICES, PRODUCT_PRICES,
+)}
 
 
 def main_menu(user):
@@ -39,12 +43,20 @@ def main_menu(user):
     return {'inline_keyboard': [[button] for button in buttons]}
 
 
+def main_menu_reply(user, *, notice=''):
+    menu = main_menu(user)
+    text = ('ReSOURCE\nCRM для сотрудников.\n\nВыберите раздел:' if menu['inline_keyboard']
+            else 'У вас пока нет доступных функций. Обратитесь к администратору CRM.')
+    return {'text': f'{notice}\n\n{text}' if notice else text, 'reply_markup': menu}
+
+
 def screen_reply(reply, message, callback):
     """Добавляет навигацию к ответу; действия и проверки прав остаются в обработчиках."""
     data = callback.get('data', '') if callback else ''
     rows = [list(row) for row in reply.get('reply_markup', {}).get('inline_keyboard', [])]
-    is_root = data == 'menu' or (not callback and message.get('text', '').split(' ', 1)[0]
-                                in ('/start', '/menu', '/help'))
+    is_root = data in ('menu', 'product_prices:cancel') or (
+        not callback and message.get('text', '').strip().split(' ', 1)[0].split('@', 1)[0]
+        in ('/start', '/menu', '/help', '/cancel'))
     if not is_root:
         back = None
         if isinstance(data, str):

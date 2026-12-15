@@ -13,7 +13,8 @@
 .market-alert-panel [hidden] { display: none; }
 .market-alert-panel.notification-state { display: block; margin: 0; }
 .notification-audio-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.notification-state [data-market-feed-status]:not(:empty) { display: block; margin-bottom: 12px; padding: 8px 0; }
+.notification-state :is([data-market-feed-status], [data-wholesale-feed-status]):not(:empty) { display: block; margin-bottom: 12px; padding: 8px 0; }
+.wholesale-alert-logo { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #2489ba; color: #fff; font-size: 9px; font-weight: 800; }
 .notification-sound-toggle { align-items: center; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.22); border-radius: 5px; color: #c8d3df; cursor: pointer; display: inline-flex; flex: 0 0 auto; height: 32px; justify-content: center; padding: 0; vertical-align: middle; width: 32px; }
 .notification-sound-toggle:hover:not(:disabled) { background: rgba(255,255,255,.14); color: white; }
 .notification-sound-toggle:focus-visible { outline: 2px solid #37a7ba; outline-offset: 2px; }

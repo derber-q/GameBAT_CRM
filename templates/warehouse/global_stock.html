@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Общие остатки · ReSOURCE{% endblock %}
 {% block content %}
-<div class="page-heading"><div><p class="eyebrow">Все склады</p><h1>Общие остатки</h1><p class="muted">Физические остатки, реализация и товары в пути.</p></div>{% if perms.warehouse.view_transfers or user.is_superuser %}<a class="button button-secondary" href="{% url 'warehouse:transfer_list' %}">Перемещения</a>{% endif %}</div>
+<div class="page-heading"><div><p class="eyebrow">Все склады</p><h1>Общие остатки</h1><p class="muted">{% if physical_only %}Физические остатки по всем складам.{% else %}Физические остатки, реализация и товары в пути.{% endif %}</p></div>{% if perms.warehouse.view_transfers or user.is_superuser %}<a class="button button-secondary" href="{% url 'warehouse:transfer_list' %}">Перемещения</a>{% endif %}</div>
 {% include "catalog/_product_filters.html" %}
 
 {% for brand_group in tech_brand_groups %}
@@ -38,7 +38,7 @@
   <section class="empty-state">
     <span class="empty-code">0</span>
     {% if filter_state.is_active %}<h2>Товары по заданным параметрам не найдены</h2><p>Ничего не найдено. Измените условия или сбросьте фильтры.</p>
-    {% else %}<h2>Номенклатура пока не создана</h2><p>Добавьте товары через административную панель.</p>{% endif %}
+    {% else %}<h2>Номенклатура пока не создана</h2>{% if not physical_only %}<p>Добавьте товары через административную панель.</p>{% endif %}{% endif %}
   </section>
 {% endif %}
 {% endblock %}

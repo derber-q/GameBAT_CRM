@@ -8,6 +8,8 @@ assert.equal(cycleFor(orders[0], start + 179999, 180000), 0);
 assert.equal(cycleFor(orders[0], start + 180000, 180000), 1);
 assert.equal(chooseOrder([orders[0]], new Map([['1', 0]]), start + 179999, 180000), null);
 assert.equal(chooseOrder([orders[0]], new Map([['1', 0]]), start + 180000, 180000).cycle, 1);
+assert.equal(chooseOrder([orders[0]], new Map([['1', 0]]), start + 299999, 300000), null);
+assert.equal(chooseOrder([orders[0]], new Map([['1', 0]]), start + 300000, 300000).cycle, 1);
 assert.equal(cycleFor(orders[0], start - 1), -1);
 assert.equal(cycleFor(orders[0], start + 599999), 0);
 assert.equal(cycleFor(orders[0], start + 600000), 1);

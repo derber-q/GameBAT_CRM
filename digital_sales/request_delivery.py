@@ -158,6 +158,8 @@ def validate(row):
             if row.request.state!='completed' or not order.sale_id or not order.sale.is_completed or order.sale.is_cancelled:
                 raise ValidationError('sale_not_completed')
             if row.kind == 'customer_result':
+                from .request_results import validate_account_provider
+                validate_account_provider(decrypt(row.encrypted_payload).get('text',''))
                 from .request_replacement import alternatives
                 if alternatives(row.request).exists():
                     raise ValidationError('supplier_replacement_pending')

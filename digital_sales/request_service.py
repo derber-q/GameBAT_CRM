@@ -357,16 +357,20 @@ def controls(request):
             sale_text = f'Продажа {order.sale.visible_id} завершена и оплачена.'
         return {'text':f'Заказ №{request.number}\n{sale_text} {status}',
             'reply_markup':{'inline_keyboard':[]}}
-    automatic=' · автоматическая, проверьте' if order.price_source=='auto' else ' · указана вручную' if order.price is not None else ''
+    automatic=' · рассчитана автоматически' if order.price_source=='auto' else ' · указана вручную' if order.price is not None else ''
     text=f'Заказ №{request.number}\nПокупатель: {request.buyer_name}\nЦена: {order.price if order.price is not None else "не определена"} ₽{automatic}'
     if order.processing_stopped: text+='\nОбработка заказа остановлена. Проверьте отмену в CRM.'
     elif order.review_reason: text+='\nТребуется проверка: '+order.review_reason
     elif request.state=='changed': text+='\nПокупатель изменил заказ. Проверьте изменения перед продажей.'
+    elif request.result_status=='supplier_error':
+        text+='\nОшибка со стороны PanYan: в данных аккаунта обнаружено yanstore. Выдача и создание продажи остановлены. Отправьте правильные данные.'
     elif request.result_status=='review': text+='\nРезультат требует проверки перед выдачей.'
     elif not order.goods_received: text+='\nОжидается подтверждение выполнения.'
     if order.price_calculation.get('reason') and order.price is None: text+='\n'+order.price_calculation['reason'][:300]
     text+='\nСостав:\n'+'\n'.join('• '+row['name'][:120] for row in order.items[:15])
     rows=[[button(request,'Изменить цену','price')]]
+    if request.result_status=='supplier_error':
+        rows.insert(0,[{'text':'Отправить правильные данные','callback_data':f'dm:correct:{request.pk}'}])
     if can_create_sale(request): rows.append([button(request,'Создать продажу','confirm')])
     return {'text':text,'reply_markup':{'inline_keyboard':rows}}
 

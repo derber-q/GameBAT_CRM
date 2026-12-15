@@ -60,7 +60,7 @@ def _stock_rows(platform, user):
     return sections
 
 
-def generate_consignment_xlsx(*, platform, user):
+def generate_consignment_xlsx(*, platform, user, bot_scope=None):
     sections = _stock_rows(platform, user)
     report_id = str(uuid4())
     identities = []
@@ -143,7 +143,10 @@ def generate_consignment_xlsx(*, platform, user):
     sheet.append(("Итого площадка должна за реализованные товары", None, None, None, f"=SUM(E5:E{last})"))
     metadata = workbook.create_sheet("_resource_report")
     metadata.sheet_state = "veryHidden"
-    token = sign_report({'version': 1, 'report_id': report_id, 'platform_id': platform.pk, 'identities': identities})
+    manifest = {'version': 1, 'report_id': report_id, 'platform_id': platform.pk, 'identities': identities}
+    if bot_scope is not None:
+        manifest['bot_scope'] = bot_scope
+    token = sign_report(manifest)
     for offset in range(0, len(token), 30000):
         metadata.append((token[offset:offset+30000],))
     for cell in sheet[sheet.max_row]:

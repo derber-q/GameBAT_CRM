@@ -123,10 +123,13 @@ class Delivery(models.Model):
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT)
     customer_revision = models.PositiveIntegerField()
     intent = models.ForeignKey(OrderIntent, null=True, blank=True, on_delete=models.PROTECT)
+    sale = models.ForeignKey('sales.Sale', null=True, blank=True, on_delete=models.CASCADE)
     issue = models.ForeignKey(PriceIssue, null=True, blank=True, on_delete=models.PROTECT)
     text = models.TextField(blank=True)
     markup = models.JSONField(default=dict)
     document = models.BinaryField(null=True, editable=False)
+    pickup_label = models.BinaryField(null=True, editable=False)
+    pickup_message_id = models.PositiveBigIntegerField(null=True, editable=False)
     filename = models.CharField(max_length=180, blank=True)
     requires_authorization = models.BooleanField(default=True)
     state = models.CharField(max_length=16, default='pending', db_index=True)
@@ -142,3 +145,19 @@ class Audit(models.Model):
     kind = models.CharField(max_length=40)
     detail = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class OrderAttention(models.Model):
+    """Подтверждение сотрудником продажи, полученной через оптовый бот."""
+
+    sale = models.OneToOneField('sales.Sale', on_delete=models.CASCADE)
+    started_at = models.DateTimeField(auto_now_add=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+    )
+
+    @property
+    def label(self):
+        prefix = 'Отчёт реализации' if self.sale.consignment_report_id else 'Оптовый заказ'
+        return f'{prefix} {self.sale.visible_id} · {self.sale.partner_name_snapshot}'

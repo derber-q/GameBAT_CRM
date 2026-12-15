@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ product.name }} · Товар · ReSOURCE{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <p class="eyebrow">{{ product_kind_label }} · Карточка товара</p>
+    <h1{% if product.title_image %} data-product-title-image="{% url 'nomenclature:product_title_image' product_kind product.pk %}" tabindex="0"{% endif %}>{{ product.name }}</h1>
+    <p class="muted">Только просмотр. Изменение карточки недоступно.</p>
+  </div>
+  <a class="button button-secondary" href="{% url 'warehouse:global_stock' %}">К остаткам</a>
+</div>
+
+<section class="panel">
+  <h2>Данные товара</h2>
+  <dl class="product-readonly-details">
+    <dt>Артикул</dt><dd>{{ product.sku|default:"—" }}</dd>
+    {% if product_kind == "cd" %}
+      <dt>Платформа</dt><dd>{{ product.platform.name }}</dd>
+      <dt>Игровая серия</dt><dd>{{ product.game_series.name|default:"—" }}</dd>
+      <dt>CUSA/PPSA</dt><dd>{{ product.cusa_ppsa_code|default:"—" }}</dd>
+    {% else %}
+      <dt>Бренд</dt><dd>{{ product.brand.name }}</dd>
+      <dt>Тип товара</dt><dd>{{ product.product_type.name }}</dd>
+    {% endif %}
+    <dt>Штрихкод</dt><dd>{% for barcode in product.barcodes.all %}{{ barcode.value }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</dd>
+  </dl>
+  {% if product.description %}<h3>Описание</h3><p>{{ product.description|linebreaksbr }}</p>{% endif %}
+  {% if product.title_image %}<p class="muted">Наведите на название товара, чтобы увидеть его обложку.</p>{% endif %}
+</section>
+{% endblock %}

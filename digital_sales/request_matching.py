@@ -90,7 +90,7 @@ def profile_compatible(request,order):
     return order.buyer_id==request.buyer_id and order.is_retail==request.is_retail
 
 
-def _processing_actor(request,actor=None):
+def _processing_actor(request,actor=None,*,permissions=()):
     """Автоматическая отправка не приписывает сотруднику ручное одобрение.
 
     Для выбора покупателя/цены всё равно нужны действующие права прежних
@@ -107,23 +107,45 @@ def _processing_actor(request,actor=None):
             for access in accesses:
                 try:
                     _,actor=service.staff_access(access.telegram_user_id,secrets=True)
+                    actor=require(actor,*permissions)
                     break
                 except PermissionDenied:
+                    actor=None
                     continue
-    return require(actor,*service.PERMISSIONS)
+    return require(actor,*service.PERMISSIONS,*permissions)
 
 
-def refresh(request,*,actor=None):
+def _complete_wholesale(request,order,*,actor=None):
+    if (request.is_retail or not request.buyer_id or order.price is None or order.price <= 0
+            or not service.can_create_sale(request)):
+        return False
+    from .services import confirm_order
+    try:
+        with transaction.atomic():
+            service.check_binding(request)
+            actor=_processing_actor(request,actor,permissions=(
+                'digital_sales.complete_digital_sales','digital_sales.view_digital_secrets','sales.mark_sale_paid'))
+            sale=confirm_order(actor=actor,order_id=order.pk,revision=order.revision,complete_immediately=True)
+            AuditEvent.objects.create(order=order,actor=actor,kind='customer_request_auto_sale',
+                detail=f'request={request.pk}; sale={sale.pk}')
+    except (ValidationError,PermissionDenied):
+        # Не откатываем полученные данные и цену, если проведение требует проверки.
+        return False
+    request.refresh_from_db()
+    return True
+
+
+def refresh(request,*,actor=None,allow_auto_complete=True):
     order=DigitalOrder.objects.select_for_update().get(pk=request.digital_order_id)
     if request.state in ('completed','cancelled') or order.sale_id or order.processing_stopped: return request
     if not profile_compatible(request,order):
         raise ValidationError('Заказ поставщика уже назначен другому покупателю.')
-    actor=_processing_actor(request,actor)
+    processing_actor=_processing_actor(request,actor)
     from .services import select_buyer
-    order=select_buyer(actor=actor,order_id=order.pk,revision=order.revision,buyer_id=request.buyer_id,is_retail=request.is_retail)
+    order=select_buyer(actor=processing_actor,order_id=order.pk,revision=order.revision,buyer_id=request.buyer_id,is_retail=request.is_retail)
     if request.is_retail and request.final_price is not None and order.price_source!='manual':
         from .services import save_draft
-        order=save_draft(actor=actor,order_id=order.pk,revision=order.revision,buyer_id=None,
+        order=save_draft(actor=processing_actor,order_id=order.pk,revision=order.revision,buyer_id=None,
             is_retail=True,price=request.final_price)
     request.order_revision=order.revision
     if request.state!='changed': request.state='ready' if order.goods_received else 'linked'
@@ -131,30 +153,33 @@ def refresh(request,*,actor=None):
         from .request_results import prepare_result
         try:
             request.encrypted_result=encrypt(prepare_result(order,request.number)); request.result_status='ready'
-        except ValidationError:
-            request.encrypted_result=''; request.result_status='review'
+        except ValidationError as error:
+            request.encrypted_result=''
+            request.result_status='supplier_error' if getattr(error,'code',None)=='supplier_account_error' else 'review'
     request.revision+=1; request.save()
+    request.digital_order=order
     for message in Notification.objects.filter(order=order,state='queued'):
         message.state='revoked'; message.save(update_fields=['state'])
-    service.notify_staff(request)
+    if not allow_auto_complete or not _complete_wholesale(request,order,actor=actor):
+        service.notify_staff(request)
     return request
 
 
 @transaction.atomic
-def attach(request,order,*,method,actor=None):
+def attach(request,order,*,method,actor=None,allow_auto_complete=True):
     if request.state=='cancelled': raise ValidationError('Заявка отменена.')
     if request.state=='completed': return request
     service.check_binding(request)
     if request.digital_order_id not in (None,order.pk): raise ValidationError('Заявка уже связана с другим заказом.')
     if not profile_compatible(request,order):
         raise ValidationError('Заказ поставщика уже назначен другому покупателю.')
-    actor=_processing_actor(request,actor)
+    processing_actor=_processing_actor(request,actor)
     if (order.supplier_id!=request.supplier_id or order.source=='api_v2' or order.sale_id or order.processing_stopped
             or CustomerRequest.objects.filter(digital_order=order).exclude(pk=request.pk).exists()):
         raise ValidationError('Этот заказ поставщика нельзя назначить заявке.')
     request.digital_order=order; request.match_method=method; request.save(update_fields=['digital_order','match_method','updated_at'])
-    AuditEvent.objects.create(order=order,actor=actor,kind='customer_request_linked',detail=f'request={request.pk}; method={method}')
-    return refresh(request,actor=actor)
+    AuditEvent.objects.create(order=order,actor=processing_actor,kind='customer_request_linked',detail=f'request={request.pk}; method={method}')
+    return refresh(request,actor=actor,allow_auto_complete=allow_auto_complete)
 
 
 def cancel_from_supplier(order, event):

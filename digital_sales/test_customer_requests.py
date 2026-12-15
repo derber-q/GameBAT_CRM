@@ -983,6 +983,8 @@ class CustomerWorkflowTests(TestCase):
         order.refresh_from_db(); request.refresh_from_db()
         self.assertEqual(order.price,Decimal('1250')); self.assertEqual(order.price_source,'auto')
         self.assertEqual(order.price_calculation['profile'],'retail')
+        self.assertIsNone(order.sale_id)
+        self.assertFalse(request.deliveries.filter(kind='customer_result').exists())
         self.assertIn(':confirm',str(service.controls(request)['reply_markup']))
         self.callback(request,'confirm'); order.refresh_from_db()
         self.assertTrue(order.sale.is_completed); self.assertEqual(order.sale.total_amount,Decimal('1250'))
@@ -1297,16 +1299,14 @@ class CustomerWorkflowTests(TestCase):
         self.assertEqual(request.state,'review')
         self.assertFalse(any(call.args[1]['chat_id']==-100123 for call in self.client.call.call_args_list))
 
-    def test_manual_price_then_confirm_completes_once_and_releases_sanitized_result(self):
+    def test_manual_price_completes_once_and_releases_sanitized_result_without_confirmation(self):
         request=self.sent_request()
         order=self.supplier_order(request)
         self.event('✅ @GameBAT_Store | Ваш заказ #6099 готов! ✅\n• PS Deluxe — 🇷🇺 СНГ, 12 мес.\nПо вопросам @YanPtach',sender=55,chat=-100123,kind='supergroup')
         self.callback(request,'price')
-        self.event('999',sender=123,chat=123,kind='private')
+        update=self.event('999',sender=123,chat=123,kind='private')
         request.refresh_from_db(); order.refresh_from_db()
-        self.assertEqual(order.price,Decimal('999')); self.assertEqual(request.order_revision,order.revision)
-        update=self.callback(request,'confirm')
-        request.refresh_from_db(); order.refresh_from_db()
+        self.assertEqual(order.price,Decimal('999'))
         self.assertEqual(request.state,'completed')
         self.assertTrue(order.sale.is_completed)
         self.assertEqual(self.buyer.balance,Decimal('-999'))
@@ -1325,7 +1325,7 @@ class CustomerWorkflowTests(TestCase):
         self.assertIn(request.number,text)
         for private in ('6099','844','YanPtach','GameBAT_Store','supplier'): self.assertNotIn(private,text)
 
-    def test_personal_price_is_calculated_and_accepted_without_manual_input(self):
+    def test_personal_price_completes_and_queues_delivery_without_confirmation(self):
         from digital_prices.models import Product,BuyerMarkup,CatalogState
         CatalogState.objects.update_or_create(pk=1,defaults={'revision':7,'source_at':timezone.now()})
         product=Product.objects.create(external_id='synthetic_deluxe',source_name='PS Deluxe 12 мес',source_type='ps',
@@ -1334,14 +1334,46 @@ class CustomerWorkflowTests(TestCase):
         BuyerMarkup.objects.create(buyer=self.buyer,product=product,markup='256',edited_by=self.user)
         request=self.sent_request()
         order=self.supplier_order(request)
-        self.event('✅ Ваш заказ #6099 готов!\n• PS Deluxe — 🇷🇺 СНГ, 12 мес.',sender=55,chat=-100123,kind='supergroup')
+        self.assertIsNone(order.sale_id)
+        update=self.event('✅ Ваш заказ #6099 готов!\n• PS Deluxe — 🇷🇺 СНГ, 12 мес.',sender=55,chat=-100123,kind='supergroup')
+        accept_update(update,owner=self.owner)
         order.refresh_from_db(); request.refresh_from_db()
         self.assertEqual(order.price,Decimal('1100')); self.assertEqual(order.price_source,'auto')
-        self.assertIn('автоматическая',service.controls(request)['text'])
-        self.callback(request,'confirm')
-        order.refresh_from_db()
         self.assertTrue(order.sale.is_completed)
         self.assertEqual(self.buyer.balance,Decimal('-1100'))
+        self.assertEqual(request.deliveries.filter(kind='customer_result',state='queued',chat_id=self.chat.pk).count(),1)
+        self.assertEqual(order.audit.filter(kind='customer_request_auto_sale').count(),1)
+
+    def test_price_saved_in_crm_before_supplier_data_completes_on_receipt(self):
+        from .services import save_customer_draft
+
+        request=self.sent_request('Пустой аккаунт Турция')
+        order=self.empty_account_order(request)
+        order=save_customer_draft(actor=self.user,order_id=order.pk,revision=order.revision,
+            buyer_id=self.buyer.pk,price='500')
+        self.assertIsNone(order.sale_id)
+        self.assertFalse(request.deliveries.filter(kind='customer_result').exists())
+        self.event(self.account_card(),sender=55,chat=-100123,kind='supergroup',
+            reply=order.messages.get(kind='checklist').message_id)
+        order.refresh_from_db(); request.refresh_from_db()
+        self.assertEqual(request.state,'completed')
+        self.assertEqual(order.sale.total_amount,Decimal('500'))
+        self.assertIn('PansSynthetic',decrypt(request.deliveries.get(kind='customer_result').encrypted_payload)['text'])
+
+    def test_manual_price_cannot_auto_complete_when_buyer_chat_binding_changed(self):
+        from .services import save_customer_draft
+
+        request=self.sent_request()
+        order=self.supplier_order(request)
+        self.event('✅ Ваш заказ #6099 готов!\n• PS Deluxe — 🇷🇺 СНГ, 12 мес.',sender=55,chat=-100123,kind='supergroup')
+        order.refresh_from_db()
+        self.chat.buyer=Buyer.objects.create(name='Other buyer')
+        self.chat.save(update_fields=['buyer'])
+        order=save_customer_draft(actor=self.user,order_id=order.pk,revision=order.revision,
+            buyer_id=self.buyer.pk,price='999')
+        self.assertEqual(order.price,Decimal('999'))
+        self.assertIsNone(order.sale_id)
+        self.assertFalse(request.deliveries.filter(kind='customer_result').exists())
 
     def test_credentials_released_only_after_sale_without_supplier_header(self):
         request=self.sent_request()
@@ -1352,7 +1384,6 @@ class CustomerWorkflowTests(TestCase):
             sender=55,chat=-100123,kind='supergroup')
         self.assertFalse(CustomerRequestMessage.objects.filter(kind='customer_result').exists())
         self.callback(request,'price'); self.event('999',sender=123,chat=123,kind='private')
-        self.callback(request,'confirm')
         text=decrypt(CustomerRequestMessage.objects.get(kind='customer_result').encrypted_payload)['text']
         self.assertIn('Synthetic_123!',text); self.assertIn(request.number,text)
         for private in ('GameBAT_Store','6099','844','руб','PanYan'): self.assertNotIn(private,text)

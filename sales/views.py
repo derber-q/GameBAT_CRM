@@ -5,7 +5,7 @@ import uuid
 from collections import defaultdict
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction, OperationalError
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -145,7 +145,7 @@ def _consignment_options():
     return sorted(options, key=lambda row: row["label"].casefold())
 
 
-def _posted_initial_items(post):
+def _posted_initial_items(post, *, retail_only=False):
     """Сохраняет введённые строки при ошибке backend, без запросов на каждую строку."""
     try:
         lines = _parse_lines(post)
@@ -158,6 +158,8 @@ def _posted_initial_items(post):
     result = []
     for line in lines:
         kind = line["product_type"]
+        if retail_only and kind not in {"cd", "tech"}:
+            continue
         if kind in {"custom", "system"}:
             result.append({**line, "custom": True, "system_kind": line.get("system_kind", "") if kind == "system" else ""})
         elif kind == "consignment":
@@ -165,9 +167,12 @@ def _posted_initial_items(post):
         else:
             product = products.get((kind, str(line["product_id"])))
             if product:
+                price_fields = [("retail", "avito_price")]
+                if not retail_only:
+                    price_fields.extend([("wholesale", "wholesale_price"), ("yandex_market", "yandex_market_price")])
                 result.append({**line, "label": product.name, "prices": {
                     key: str(getattr(product, field)) if getattr(product, field) is not None else None
-                    for key, field in (("retail", "avito_price"), ("wholesale", "wholesale_price"), ("yandex_market", "yandex_market_price"))
+                    for key, field in price_fields
                 }})
     return result
 
@@ -251,11 +256,16 @@ def sale_inline_status(request, pk):
 
 @permission_required_any("sales.create_sale")
 def sale_create(request):
-    if request.GET.get('trip_draft') or request.POST.get('trip_draft'):
+    retail_only = request.user.is_shop_worker
+    trip_draft = request.GET.get('trip_draft') or request.POST.get('trip_draft')
+    report_requested = request.GET.get('consignment_report') or request.POST.get('consignment_report')
+    if retail_only and (trip_draft or report_requested):
+        raise PermissionDenied("Работнику магазина доступны только новые розничные продажи.")
+    if trip_draft:
         from orders.fulfillment_views import sale_create as trip_sale_create
         return trip_sale_create(request)
     from consignment.reports import DRAFT_KEY, create_report_sale
-    report = request.session.get(DRAFT_KEY) if request.GET.get('consignment_report') or request.POST.get('consignment_report') else None
+    report = request.session.get(DRAFT_KEY) if report_requested else None
     if request.method == 'POST' and request.POST.get('consignment_report') and not report:
         try:
             report_id = uuid.UUID(request.POST.get('creation_key', ''))
@@ -267,7 +277,7 @@ def sale_create(request):
             return _sale_destination(request, existing)
         messages.error(request, 'Черновик отчёта отсутствует. Загрузите отчёт площадки заново.')
         return redirect('consignment:list')
-    draft = request.session.get(WHOLESALE_DRAFT_SESSION_KEY)
+    draft = None if retail_only else request.session.get(WHOLESALE_DRAFT_SESSION_KEY)
     if report:
         draft = {**report, 'partner_name': report.get('partner_name', ''), 'lines': [
             {'consignment': True, 'product_type': 'consignment', 'product_kind': row['kind'],
@@ -283,7 +293,8 @@ def sale_create(request):
             'custom_partner_name': draft.get('partner_name', ''),
         }
     form = SaleCreateForm(
-        request.POST or None, initial=initial, imported_wholesale=bool(draft), imported_report=bool(report)
+        request.POST or None, initial=initial, imported_wholesale=bool(draft), imported_report=bool(report),
+        retail_only=retail_only,
     )
     if request.method == "POST" and form.is_valid():
         try:
@@ -318,11 +329,14 @@ def sale_create(request):
         "partner_credit": partner_credit_preview(request.user),
         "can_view_sales": request.user.is_superuser or request.user.has_perm("sales.view_sales"),
         "can_import_wholesale": request.user.is_superuser or request.user.has_perm("sales.import_wholesale_price"),
-        "initial_items": _posted_initial_items(request.POST) if request.method == "POST" else draft["lines"] if draft else [],
+        "initial_items": _posted_initial_items(request.POST, retail_only=retail_only) if request.method == "POST" else draft["lines"] if draft else [],
         "imported_wholesale": bool(draft),
-        "document_draft_source": ('excel:' + str(draft.get('draft_id', 'legacy'))) if draft else 'manual',
+        "document_draft_source": 'shop-worker' if retail_only else (
+            'excel:' + str(draft.get('draft_id', 'legacy')) if draft else 'manual'
+        ),
         "consignment_report": report,
-        "consignment_options": _consignment_options(),
+        "consignment_options": [] if retail_only else _consignment_options(),
+        "retail_only": retail_only,
     })
 
 

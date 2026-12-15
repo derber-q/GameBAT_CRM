@@ -32,8 +32,11 @@ class CustomerSelectionForm(forms.Form):
     customer = forms.ChoiceField(label="Заказчик", required=False)
     custom_partner_name = forms.CharField(label="Название произвольного партнёра", max_length=255, required=False)
 
-    def __init__(self, *args, allow_archived_initial=False, **kwargs):
+    def __init__(self, *args, allow_archived_initial=False, include_customers=True, **kwargs):
         super().__init__(*args, **kwargs)
+        if not include_customers:
+            del self.fields["customer"], self.fields["custom_partner_name"]
+            return
         self.fields['customer'].choices = [('', 'Выберите заказчика'), ('custom', 'Произвольный партнёр')] + [
             (str(partner.pk), partner.display_name) for partner in
             Partner.objects.filter(is_archived=False).only('pk', 'name', 'contact_person')]

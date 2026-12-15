@@ -4,6 +4,7 @@ import mimetypes
 from collections import defaultdict
 
 from django.contrib import messages
+from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import FileResponse, Http404, QueryDict
 from django.core.paginator import Paginator
@@ -344,6 +345,22 @@ def _render_detail(request, *, product, product_kind, form, barcodes=None, yande
     return render(request, "nomenclature/detail.html", context, status=response_status)
 
 
+def _shop_worker_product_detail(request, *, product_kind, product_id):
+    """Ограниченная read-only карточка без цен, себестоимости и складской логики."""
+    model = CD if product_kind == "cd" else Tech
+    product = get_object_or_404(
+        model.objects.active().select_related(
+            *(('platform', 'game_series') if product_kind == 'cd' else ('brand', 'product_type'))
+        ).prefetch_related("barcodes"),
+        pk=product_id,
+    )
+    return render(request, "nomenclature/shop_worker_detail.html", {
+        "product": product,
+        "product_kind": product_kind,
+        "product_kind_label": "Игра" if product_kind == "cd" else "Техника",
+    })
+
+
 def _product_detail(request, *, product_kind, product_id):
     model = CD if product_kind == "cd" else Tech
     form_class = CDCardForm if product_kind == "cd" else TechCardForm
@@ -402,13 +419,27 @@ def _product_detail(request, *, product_kind, product_id):
     )
 
 
-@permission_required_any("catalog.view_nomenclature")
 def cd_detail(request, pk):
+    if not request.user.is_authenticated:
+        return redirect_to_login(request.get_full_path())
+    if getattr(request.user, "is_shop_worker", False):
+        if request.method not in {"GET", "HEAD"}:
+            raise PermissionDenied
+        return _shop_worker_product_detail(request, product_kind="cd", product_id=pk)
+    if not (request.user.is_superuser or request.user.has_perm("catalog.view_nomenclature")):
+        raise PermissionDenied("У вас нет доступа к этому разделу.")
     return _product_detail(request, product_kind="cd", product_id=pk)
 
 
-@permission_required_any("catalog.view_nomenclature")
 def tech_detail(request, pk):
+    if not request.user.is_authenticated:
+        return redirect_to_login(request.get_full_path())
+    if getattr(request.user, "is_shop_worker", False):
+        if request.method not in {"GET", "HEAD"}:
+            raise PermissionDenied
+        return _shop_worker_product_detail(request, product_kind="tech", product_id=pk)
+    if not (request.user.is_superuser or request.user.has_perm("catalog.view_nomenclature")):
+        raise PermissionDenied("У вас нет доступа к этому разделу.")
     return _product_detail(request, product_kind="tech", product_id=pk)
 
 
@@ -448,13 +479,14 @@ def _media_response(field_file):
 
 @require_GET
 def product_title_image(request, product_kind, pk):
-    if not _can_view_product_media(request.user):
+    if not (getattr(request.user, "is_shop_worker", False) or _can_view_product_media(request.user)):
         raise PermissionDenied("У вас нет доступа к изображениям товаров.")
     try:
         model = product_model(product_kind)
     except ValidationError as exc:
         raise Http404("Товар не найден.") from exc
-    product = get_object_or_404(model, pk=pk)
+    queryset = model.objects.active() if getattr(request.user, "is_shop_worker", False) else model.objects.all()
+    product = get_object_or_404(queryset, pk=pk)
     if not product.title_image:
         raise Http404("Титульное фото не загружено.")
     return _media_response(product.title_image)

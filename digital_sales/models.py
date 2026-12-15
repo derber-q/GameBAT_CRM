@@ -23,6 +23,13 @@ class Buyer(models.Model):
     def __str__(self):
         return self.name
 
+    def partner_for_sale(self):
+        """Для общей заявки выбирается основной партнёр или единственная действующая связь."""
+        if self.partner_id:
+            return self.partner
+        candidates = list(self.linked_partners.filter(is_archived=False).order_by('pk')[:2])
+        return candidates[0] if len(candidates) == 1 else None
+
     @property
     def balance(self):
         return self.movements.aggregate(total=models.Sum('delta'))['total'] or Decimal('0.00')

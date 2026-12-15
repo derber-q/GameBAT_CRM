@@ -36,13 +36,17 @@ def dashboard(request):
     state = request.GET.get('status', '')
     if state in Customer.Status.values:
         customers = customers.filter(status=state)
+    customer_id = request.GET.get('customer', '')
+    if customer_id.isascii() and customer_id.isdecimal() and len(customer_id) <= 18:
+        customers = customers.filter(pk=int(customer_id))
     config = BotConfig.objects.filter(pk=1).first()
     return render(request, 'wholesale_bot/dashboard.html', {
         'customers': Paginator(customers, 40).get_page(request.GET.get('page')),
         'statuses': Customer.Status.choices, 'status': state,
         'partners': Partner.objects.filter(is_archived=False), 'config': config,
         'orders': OrderIntent.objects.select_related('sale', 'partner', 'customer').order_by('-created_at')[:40],
-        'deliveries': Delivery.objects.select_related('customer', 'intent').filter(state__in=['error', 'uncertain']).order_by('-pk')[:40],
+        'deliveries': Delivery.objects.select_related('customer', 'sale', 'intent__sale')
+        .filter(state__in=['error', 'uncertain']).order_by('-pk')[:40],
         'events': Event.objects.select_related('customer').filter(state='error').order_by('-pk')[:40],
         'audits': Audit.objects.select_related('actor', 'customer').order_by('-pk')[:40],
     })

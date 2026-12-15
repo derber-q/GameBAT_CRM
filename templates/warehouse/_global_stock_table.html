@@ -6,8 +6,8 @@
         <th>Артикул</th>
         <th>Название</th>
         <th class="numeric-center">Всего на складах</th>
-        <th class="numeric-center">На реализации</th>
-        <th class="numeric-center">В перемещении</th>
+        {% if not physical_only %}<th class="numeric-center">На реализации</th>
+        <th class="numeric-center">В перемещении</th>{% endif %}
       </tr>
     </thead>
     <tbody>
@@ -15,10 +15,10 @@
         <tr>
           <td class="mono">{{ row.id }}</td>
           <td class="mono">{{ row.sku }}</td>
-          <td class="strong">{% if row.type == "CD" %}{% if perms.catalog.view_nomenclature %}<a class="strong" href="{% url 'nomenclature:cd_detail' row.id %}"{% if row.has_title_image %} data-product-title-image="{% url 'nomenclature:product_title_image' 'cd' row.id %}"{% endif %}>{{ row.name }}</a>{% else %}<span{% if row.has_title_image %} data-product-title-image="{% url 'nomenclature:product_title_image' 'cd' row.id %}" tabindex="0"{% endif %}>{{ row.name }}</span>{% endif %}{% else %}{% if perms.catalog.view_nomenclature %}<a class="strong" href="{% url 'nomenclature:tech_detail' row.id %}"{% if row.has_title_image %} data-product-title-image="{% url 'nomenclature:product_title_image' 'tech' row.id %}"{% endif %}>{{ row.name }}</a>{% else %}<span{% if row.has_title_image %} data-product-title-image="{% url 'nomenclature:product_title_image' 'tech' row.id %}" tabindex="0"{% endif %}>{{ row.name }}</span>{% endif %}{% endif %}</td>
+          <td class="strong">{% if row.type == "CD" %}{% if perms.catalog.view_nomenclature or user.is_shop_worker %}<a class="strong" href="{% url 'nomenclature:cd_detail' row.id %}"{% if row.has_title_image %} data-product-title-image="{% url 'nomenclature:product_title_image' 'cd' row.id %}"{% endif %}>{{ row.name }}</a>{% else %}<span{% if row.has_title_image and not physical_only %} data-product-title-image="{% url 'nomenclature:product_title_image' 'cd' row.id %}" tabindex="0"{% endif %}>{{ row.name }}</span>{% endif %}{% else %}{% if perms.catalog.view_nomenclature or user.is_shop_worker %}<a class="strong" href="{% url 'nomenclature:tech_detail' row.id %}"{% if row.has_title_image %} data-product-title-image="{% url 'nomenclature:product_title_image' 'tech' row.id %}"{% endif %}>{{ row.name }}</a>{% else %}<span{% if row.has_title_image and not physical_only %} data-product-title-image="{% url 'nomenclature:product_title_image' 'tech' row.id %}" tabindex="0"{% endif %}>{{ row.name }}</span>{% endif %}{% endif %}</td>
           <td class="numeric-center stock-number">{{ row.warehouse_total }}</td>
-          <td class="numeric-center">{{ row.consignment }}</td>
-          <td class="numeric-center">{{ row.transit }}</td>
+          {% if not physical_only %}<td class="numeric-center">{{ row.consignment }}</td>
+          <td class="numeric-center">{{ row.transit }}</td>{% endif %}
         </tr>
       {% endfor %}
     </tbody>

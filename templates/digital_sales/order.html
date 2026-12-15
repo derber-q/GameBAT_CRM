@@ -23,7 +23,7 @@
 {% endif %}
 <div class="digital-grid"><section class="panel"><h2>Итоги</h2><dl class="digital-values">
 <dt>Покупатель</dt><dd>{{ sale_order.customer_display_name }}</dd>
-<dt>Связанный партнёр</dt><dd>{{ sale_order.buyer.partner|default:'—' }}</dd>
+<dt>Партнёр продажи</dt><dd>{% if sale_order.sale_id %}{{ sale_order.sale.partner|default:'—' }}{% else %}{{ sale_order.buyer.partner_for_sale|default:'—' }}{% endif %}</dd>
 <dt>Общая цена</dt><dd>{% if sale_order.sale_id %}{{ sale_order.sale.total_amount }} ₽{% else %}{{ order.price|default_if_none:'Не задана' }} ₽{% endif %}</dd>
 <dt>Себестоимость</dt><dd>{{ order.cost_label }}</dd>
 <dt>Баланс покупателя</dt><dd>{% if sale_order.is_retail %}Не используется{% else %}{{ sale_order.buyer.balance|default_if_none:'—' }} ₽{% endif %}</dd>

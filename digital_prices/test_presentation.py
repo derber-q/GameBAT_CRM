@@ -58,7 +58,7 @@ class PresentationTests(SimpleTestCase):
     def test_playbox_fee_uses_the_same_terms_for_shop_and_price(self):
         from decimal import Decimal
         self.assertEqual(new_account_fee('  Подписки   PLAYBOX  '), Decimal('100'))
-        self.assertIsNone(new_account_fee('PlayStore'))
+        self.assertEqual(new_account_fee('PlayStore'), Decimal('100'))
 
     def test_psn_links_are_on_separate_lines(self):
         text = page_caption(self.bundle(), self.page(), 1)

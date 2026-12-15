@@ -14,6 +14,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from django.views.decorators.http import require_http_methods, require_POST
 from django.utils.http import content_disposition_header
 from core.decorators import permission_required_all
+from partners.models import Partner
 from .models import (Buyer, Supplier, DigitalBot, DigitalOrder, SupplierMessage,
                      BalanceMovement, BalanceObservation, AuditEvent, Notification)
 from . import forms, services
@@ -76,7 +77,8 @@ def dashboard(request):
         for supplier in Supplier.objects.all():
             suppliers.append(supplier_balance_status(supplier))
     return render(request, 'digital_sales/dashboard.html', {'orders': _page(request, orders, 'page', 40),
-        'states': DigitalOrder.State.choices, 'buyers': Buyer.objects.select_related('balance_chat'), 'suppliers': suppliers,
+        'states': DigitalOrder.State.choices, 'buyers': Buyer.objects.select_related('balance_chat', 'partner')
+        .prefetch_related('linked_partners'), 'suppliers': suppliers,
         'movements': _page(request, BalanceMovement.objects.select_related('buyer', 'supplier', 'sale', 'actor').filter(
             Q() if reconciliation else Q(supplier__isnull=True)).order_by('-pk'), 'movement_page', 100),
         'observations': _page(request, BalanceObservation.objects.select_related('supplier', 'message').order_by('-pk'), 'observation_page', 50) if reconciliation else [],
@@ -91,10 +93,21 @@ def buyer_edit(request, pk=None):
     form = forms.BuyerForm(request.POST or None, instance=buyer)
     if request.method == 'POST' and form.is_valid():
         services.require(request.user, 'digital_sales.manage_digital_buyers')
-        with transaction.atomic():
-            result = form.save()
-            AuditEvent.objects.create(actor=request.user, kind='buyer_saved', detail=f'buyer={result.pk}')
-        return redirect('digital_sales:dashboard')
+        try:
+            with transaction.atomic():
+                partner_id = form.instance.partner_id
+                partner = Partner.objects.select_for_update().get(pk=partner_id) if partner_id else None
+                if partner and partner.digital_buyer_id not in (None, form.instance.pk):
+                    raise ValidationError('К этому партнёру уже привязан другой цифровой покупатель.')
+                result = form.save()
+                if partner and partner.digital_buyer_id is None:
+                    partner.digital_buyer = result
+                    partner.save(update_fields=['digital_buyer'])
+                AuditEvent.objects.create(actor=request.user, kind='buyer_saved', detail=f'buyer={result.pk}')
+        except ValidationError as exc:
+            form.add_error('partner', exc)
+        else:
+            return redirect('digital_sales:dashboard')
     return render(request, 'digital_sales/form.html', {'form': form, 'title': 'Цифровой покупатель'})
 
 
@@ -153,7 +166,7 @@ def order_detail(request, pk):
                            initial={'revision': order.revision, 'buyer': 'retail' if order.is_retail else order.buyer_id, 'price': order.price})
     if request.method == 'POST' and form.is_valid():
         try:
-            services.save_draft(actor=request.user, order_id=pk, revision=form.cleaned_data['revision'],
+            services.save_customer_draft(actor=request.user, order_id=pk, revision=form.cleaned_data['revision'],
                 buyer_id=form.cleaned_data['buyer'].pk if isinstance(form.cleaned_data['buyer'], Buyer) else None,
                 is_retail=form.cleaned_data['buyer'] == 'retail', price=form.cleaned_data['price'])
             return redirect('digital_sales:order', pk=pk)

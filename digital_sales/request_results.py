@@ -13,6 +13,12 @@ LABEL=re.compile(r'(?<!\w)(Резервная\s+почта\s*[.:]?\s*(?:Почт
 FIELD_LINE=re.compile(r'(?im)^[ \t]*(?:[•●]\s*)?(?:логин|login|пароль|password|почта|email|2fa|резервные\s+коды)\b')
 
 
+def validate_account_provider(text):
+    if 'yanstore' in str(text).casefold():
+        raise ValidationError('Ошибка со стороны PanYan: в данных аккаунта обнаружено yanstore. Нужны правильные данные.',
+                              code='supplier_account_error')
+
+
 def account_only(items):
     return bool(items) and all(re.search(r'^(?:пустой|готовый|empty)?\s*(?:аккаунт|account)\b',row.get('name',''),re.I) for row in items)
 
@@ -133,7 +139,11 @@ def prepare_result(order,number):
         for body in sources:
             blocks=re.split(r'Аккаунт\s+(?:PlayStation|Xbox)\.?',body,flags=re.I)
             blocks=blocks[1:] if len(blocks)>1 else [body]
-            for block in blocks: accounts.append(account_values(block))
+            for block in blocks:
+                account=account_values(block)
+                for field in account:
+                    validate_account_provider(field)
+                accounts.append(account)
         ids.append(event.pk)
     if expected_accounts==1 and len(accounts)>1:
         # Дополнительное сообщение с резервной почтой относится к тому же новому аккаунту.

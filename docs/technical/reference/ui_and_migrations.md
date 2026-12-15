@@ -4,7 +4,7 @@
 
 Справочник исходников и метаданных схемы, без рабочих записей/ключей. Перегенерация: `.venv/Scripts/python.exe scripts/build_technical_reference.py`.
 
-## HTML-шаблоны (218)
+## HTML-шаблоны (220)
 
 ### `resource_storefront/templates/resource_storefront/_card.html`
 
@@ -358,7 +358,7 @@
 
 Части: `digital_sales/_pagination.html`.
 
-Именованные действия: `digital_sales:api_dashboard`, `digital_sales:balance`, `digital_sales:buyer_create`, `digital_sales:buyer_edit`, `digital_sales:configuration`, `digital_sales:manual`, `digital_sales:order`, `digital_shop:dashboard`, `sales:detail`.
+Именованные действия: `digital_sales:api_dashboard`, `digital_sales:balance`, `digital_sales:buyer_create`, `digital_sales:buyer_edit`, `digital_sales:configuration`, `digital_sales:manual`, `digital_sales:order`, `digital_shop:dashboard`, `partners:partner_detail`, `sales:detail`.
 
 ### `templates/digital_sales/form.html`
 
@@ -499,6 +499,12 @@
 Части: `catalog/_product_filters.html`, `nomenclature/_publication_badges.html`.
 
 Именованные действия: `nomenclature:bulk_delete`, `nomenclature:cd_detail`, `nomenclature:create`, `nomenclature:product_title_image`, `nomenclature:tech_detail`.
+
+### `templates/nomenclature/shop_worker_detail.html`
+
+Базовый шаблон: `base.html`.
+
+Именованные действия: `nomenclature:product_title_image`, `warehouse:global_stock`.
 
 ### `templates/orders/_changes_confirmation.html`
 
@@ -688,7 +694,7 @@
 
 Части: `partners/_partner_telegram.html`.
 
-Именованные действия: `creditors:detail`, `partners:partner_edit`, `partners:partner_list`.
+Именованные действия: `creditors:detail`, `digital_sales:buyer_edit`, `partners:partner_edit`, `partners:partner_list`.
 
 ### `templates/partners/partner_form.html`
 
@@ -850,11 +856,11 @@
 
 ### `templates/sales/_notification_counter.html`
 
-Именованные действия: `integrations:avito`, `integrations:required_actions_count`, `sales:market_pending`.
+Именованные действия: `integrations:avito`, `integrations:required_actions_count`, `sales:market_pending`, `wholesale_bot:pending_orders`.
 
 ### `templates/sales/_notification_panel.html`
 
-Именованные действия: `sales:market_notifications`, `sales:market_pending`.
+Именованные действия: `sales:market_notifications`, `sales:market_pending`, `wholesale_bot:notification_status`.
 
 ### `templates/sales/_notification_sound_button.html`
 
@@ -1055,6 +1061,12 @@
 Базовый шаблон: `wholesale_bot/base.html`.
 
 Именованные действия: `price:index`, `sales:detail`, `wholesale_bot:configuration`, `wholesale_bot:customer_action`, `wholesale_bot:original`, `wholesale_bot:retry`.
+
+### `templates/wholesale_bot/pending_orders.html`
+
+Базовый шаблон: `base.html`.
+
+Именованные действия: `sales:incomplete`.
 
 ### `templates/yandex_market/_draft_editor.html`
 
@@ -1436,7 +1448,7 @@ ReSOURCE: Чистое состояние повторов и подтвержд
 
 ### `static/js/market-notifications.js`
 
-ReSOURCE: Опрос локального внимания к заказам Яндекса; подтверждение уведомления не означает готовность к отгрузке.
+ReSOURCE: Опрос и звуковые напоминания для заказов CRM.
 
 ### `static/js/navigation.js`
 
@@ -1604,7 +1616,7 @@ ReSOURCE: Каталог, корзина и оформление оптовой/
 
 ReSOURCE: Оформление дизайн-токенов витрин. Стили не заменяют серверные учётные проверки.
 
-## Тесты Python/CJS и браузерные проверки (325)
+## Тесты Python/CJS и браузерные проверки (328)
 
 ### `GameBAT_CRM/test_guard.py`
 
@@ -1612,6 +1624,8 @@ ReSOURCE: Оформление дизайн-токенов витрин. Сти�
 
 Это защита от случайного обхода клиентской политики, не ОС-песочница для враждебного
 Python/C-кода. Отдельная инфраструктурная сеть остаётся обязательной для такого кода.
+
+### `accounts/test_shop_worker.py`
 
 ### `accounts/tests.py`
 
@@ -2263,6 +2277,8 @@ Chromium: редакция, справочник, отличие количес�
 
 Поле Telegram и открытие новой вкладки проверяются без обращения к чужому чату.
 
+### `partners/test_digital_buyer_links.py`
+
 ### `partners/test_partner_concurrency.py`
 
 Две параллельные продажи не могут зачесть один и тот же остаток долга.
@@ -2589,6 +2605,8 @@ MV3 Chromium с подменённым Avito: форма, связь прода�
 
 Расширение очереди сохраняет прежние задания и привязки; только тестовая SQLite.
 
+### `telegram_bots/test_product_prices.py`
+
 ### `telegram_bots/test_screens.py`
 
 Переходы одного меню проверяются без настоящего Telegram и рабочих данных.
@@ -2669,11 +2687,15 @@ PDF готовится отдельно от печати и хранится д
 
 Проверки на изолированной БД и подменённом API; рабочие ключи не используются.
 
-## Миграции (230)
+## Миграции (237)
 
 ### `accounts/migrations/0001_initial.py`
 
 Зависимости: `[('auth', '0012_alter_user_first_name_max_length')]`.
+
+### `accounts/migrations/0002_shop_worker.py`
+
+Зависимости: `[('accounts', '0001_initial')]`.
 
 ### `cash/migrations/0001_initial.py`
 
@@ -3261,6 +3283,18 @@ PDF готовится отдельно от печати и хранится д
 
 Зависимости: `[('partners', '0004_partner_creation_key')]`.
 
+### `partners/migrations/0006_digital_buyer_links.py`
+
+Зависимости: `[('digital_sales', '0016_replacement_purchase_movement'), ('partners', '0005_partner_telegram')]`.
+
+Преобразования данных: `copy_existing_links`. Не удалять только по возрасту файла.
+
+### `partners/migrations/0007_single_digital_buyer.py`
+
+Зависимости: `[('partners', '0006_digital_buyer_links')]`.
+
+Преобразования данных: `migrate_links`, `restore_links`. Не удалять только по возрасту файла.
+
 ### `price/migrations/0001_initial.py`
 
 Зависимости: `[('catalog', '0007_alter_cd_barcode_alter_tech_barcode'), ('partners', '0001_initial'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
@@ -3595,6 +3629,14 @@ PDF готовится отдельно от печати и хранится д
 
 Зависимости: `[('partners', '0005_partner_telegram'), ('telegram_bots', '0002_staffbotjobdocument_staffbotjob_function_and_more'), ('warehouse', '0006_warehouse_revision')]`.
 
+### `telegram_bots/migrations/0004_staff_price_conversation.py`
+
+Зависимости: `[('telegram_bots', '0003_digital_price_catalog')]`.
+
+### `telegram_bots/migrations/0005_consignment_rewards_in_dialog.py`
+
+Зависимости: `[('telegram_bots', '0004_staff_price_conversation')]`.
+
 ### `warehouse/migrations/0001_initial.py`
 
 Зависимости: `[('catalog', '0001_initial')]`.
@@ -3630,6 +3672,14 @@ PDF готовится отдельно от печати и хранится д
 ### `wholesale_bot/migrations/0002_botconfig_accepting_orders_and_more.py`
 
 Зависимости: `[('wholesale_bot', '0001_initial')]`.
+
+### `wholesale_bot/migrations/0003_sale_delivery_album.py`
+
+Зависимости: `[('sales', '0043_market_refund_notifications'), ('wholesale_bot', '0002_botconfig_accepting_orders_and_more')]`.
+
+### `wholesale_bot/migrations/0004_order_attention.py`
+
+Зависимости: `[('sales', '0043_market_refund_notifications'), ('wholesale_bot', '0003_sale_delivery_album'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]`.
 
 ### `yandex_market/migrations/0001_initial.py`
 

@@ -6,9 +6,17 @@ from .services import normalized_items
 
 
 class BuyerForm(forms.ModelForm):
+    def clean_partner(self):
+        partner = self.cleaned_data['partner']
+        if partner and partner.digital_buyer_id not in (None, self.instance.pk):
+            raise forms.ValidationError('К этому партнёру уже привязан другой цифровой покупатель.')
+        return partner
+
     class Meta:
         model = Buyer
         fields = ['name', 'partner', 'contact', 'comment']
+        labels = {'partner': 'Основной партнёр для продаж'}
+        help_texts = {'partner': 'CRM оформляет цифровую продажу на этого партнёра. Другие связи задаются в карточках партнёров.'}
 
 
 class BalanceForm(forms.Form):

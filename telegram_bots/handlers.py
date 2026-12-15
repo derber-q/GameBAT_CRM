@@ -6,9 +6,10 @@ from core.db_retry import retry_database_lock
 from warehouse.models import Warehouse
 from partners.models import Supplier
 from .access import BotDenied, authorize, consume_link, check_function_access
-from .menu import (WHOLESALE, SUPPLIER_TEMPLATES, DIGITAL_PRICES, RETIRED_DIGITAL_FUNCTIONS, main_menu,
+from .menu import (WHOLESALE, SUPPLIER_TEMPLATES, DIGITAL_PRICES, RETIRED_DIGITAL_FUNCTIONS, main_menu_reply,
                    warehouse_menu, supplier_menu, supplier_label, screen_reply)
 from .models import StaffBot, StaffBotUpdate, StaffBotJob, StaffBotJobDocument
+from . import product_prices
 
 
 def _positive_id(value):
@@ -71,6 +72,14 @@ def _dispatch(bot, update, receipt):
         consume_link(bot, text.split(' ', 1)[1].strip(), chat_id, sender.get('username', ''))
     access, user = authorize(bot, chat_id)
     data = callback.get('data') if callback else None
+    command = text.strip().split(' ', 1)[0].split('@', 1)[0] if not callback else ''
+    if data in ('menu', product_prices.CANCEL) or command in ('/start', '/menu', '/help', '/cancel'):
+        product_prices.clear(access)
+        cancelled = data == product_prices.CANCEL or command == '/cancel'
+        return main_menu_reply(user, notice='Диалог закрыт. Несохранённые изменения отменены.' if cancelled else '')
+    prices = product_prices.handle(access, user, text, data, is_callback=bool(callback))
+    if prices is not None:
+        return prices
     retired = (isinstance(data, str) and (data in {item.code for item in RETIRED_DIGITAL_FUNCTIONS}
                or data.startswith(('dg:', 'dbal:', 'dbalcheck:', 'buyerbalance:')))
                or not callback and text in {item.title for item in RETIRED_DIGITAL_FUNCTIONS})
@@ -86,11 +95,6 @@ def _dispatch(bot, update, receipt):
     if control_reply is not None:
         return control_reply
     data = callback.get('data') if callback else None
-    if data == 'menu' or (not callback and text.split(' ', 1)[0] in ['/start', '/menu', '/help']):
-        menu = main_menu(user)
-        return {'text': ('ReSOURCE\nCRM для сотрудников.\n\nВыберите раздел:'
-            if menu['inline_keyboard'] else 'У вас пока нет доступных функций. Обратитесь к администратору CRM.'),
-            'reply_markup': menu}
     if data == SUPPLIER_TEMPLATES.code or (not callback and text == SUPPLIER_TEMPLATES.title):
         user = check_function_access(access, SUPPLIER_TEMPLATES.code)
         suppliers = list(Supplier.objects.order_by('letter', 'pk'))

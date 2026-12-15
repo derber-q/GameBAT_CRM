@@ -398,6 +398,9 @@ class Sale(models.Model):
         return super().save(*args, **kwargs)
 
 
+SHOP_WORKER_PAYMENT_METHODS = frozenset({Sale.PaymentMethod.CASH, Sale.PaymentMethod.BANK_ACCOUNT, *QR_FEE_RATES})
+
+
 class SaleItemBase(models.Model):
     is_direct_delivery = models.BooleanField('Товар прямой поставки', default=False, db_default=False, editable=False)
     trip_cost_row = models.ForeignKey('orders.TripCostRow', on_delete=models.PROTECT, null=True, blank=True, related_name='+', editable=False)

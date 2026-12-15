@@ -7,7 +7,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
 from core.db_retry import retry_database_lock
-from .models import StaffBot, StaffBotAccess, StaffBotLink
+from .models import StaffBot, StaffBotAccess, StaffBotLink, StaffPriceConversation
 
 
 class BotDenied(ValidationError):
@@ -88,6 +88,7 @@ def consume_link(bot, token, telegram_id, username=''):
     access.telegram_user_id, access.username = telegram_id, str(username)[:64]
     access.linked_at, access.revoked_at = timezone.now(), None
     access.save(update_fields=['telegram_user_id', 'username', 'linked_at', 'revoked_at'])
+    StaffPriceConversation.objects.filter(access=access).delete()
     link.used_at = timezone.now()
     link.save(update_fields=['used_at'])
     return access
@@ -106,6 +107,7 @@ def set_employee_access(actor, bot, user, allowed):
         user.user_permissions.add(Permission.objects.get(content_type__app_label='telegram_bots', codename='use_staff_bot'))
         access.revoked_at = None
     else:
+        StaffPriceConversation.objects.filter(access=access).delete()
         access.revoked_at = timezone.now()
         access.telegram_user_id, access.username = None, ''
         for link in access.staffbotlink_set.filter(used_at__isnull=True):

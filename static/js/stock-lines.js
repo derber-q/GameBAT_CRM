@@ -2,12 +2,13 @@
 (() => {
   "use strict";
   document.querySelectorAll(".stock-lines-form").forEach((form) => {
+    const retailOnly = form.dataset.retailOnly === "true";
     const draft = window.GameBAT.documentDrafts?.begin(form);
     const body = form.querySelector(".stock-lines");
     const addButtons = form.querySelectorAll(".add-stock-line");
     const add = addButtons[0];
     let addCustom = form.querySelector(".add-custom-line");
-    if (!addCustom && add) {
+    if (!retailOnly && !addCustom && add) {
       addCustom = document.createElement("button");
       addCustom.type = "button";
       addCustom.className = "button button-secondary button-small add-custom-line";
@@ -131,8 +132,8 @@
         ["product", "Товар / штрихкод"],
         ...(tripEditable ? [["game_codes", "CUSA / PPSA"]] : []),
         ["price", "Базовая цена"],
-        ["discount", "Скидка / доплата, ед."], ["quantity", "Количество"],
-        ["cost", "Себестоимость"], ["total", "Сумма строки"],
+        ...(retailOnly ? [] : [["discount", "Скидка / доплата, ед."]]), ["quantity", "Количество"],
+        ...(retailOnly ? [] : [["cost", "Себестоимость"]]), ["total", "Сумма строки"],
         ["commission", "Комиссия Avito"],
         ...(showSaleInventory ? [["stock", "Остаток на складе"], ["available", "Доступно ещё"], ["location", "Место хранения"]] : []),
         ["remove", ""],
@@ -374,6 +375,7 @@
         ? "Прямая отгрузка по заказу рейса. Складские остатки не изменятся."
         : operationMode() === "EXPENSE"
         ? "Расход уменьшит прибыль в статистике после завершения операции. Деньги из кассы не списываются."
+        : retailOnly ? "Продажа проводится после полной оплаты."
         : "Обычная оплата сразу завершает продажу; постоплата ожидает доставки и оплаты.";
       const hasAdjustment = [...body.querySelectorAll('input[name="unit_discount"], input[name="custom_unit_discount"]')].some(input => (cents(input.value || "0") ?? 0n) !== 0n);
       if (note) {
@@ -635,7 +637,7 @@
       priceCell.className = "numeric readonly-money";
       priceCell.dataset.unitPrice = "true";
       const discountCell = document.createElement("td");
-      addDiscountControl(discountCell, "unit_discount", value.unit_discount);
+      if (!retailOnly) addDiscountControl(discountCell, "unit_discount", value.unit_discount);
       const quantityCell = document.createElement("td");
       const quantity = document.createElement("input");
       quantity.type = "number";
@@ -689,7 +691,11 @@
         row.append(codesCell);
         search.addEventListener("input", () => { codesCell.textContent = "—"; });
       }
-      row.append(priceCell, discountCell, quantityCell, costCell, lineTotalCell, commissionCell);
+      row.append(priceCell);
+      if (!retailOnly) row.append(discountCell);
+      row.append(quantityCell);
+      if (!retailOnly) row.append(costCell);
+      row.append(lineTotalCell, commissionCell);
       if (showSaleInventory) row.append(stockCell, availableCell, locationCell);
       row.append(removeCell);
       labelSaleRow(row);

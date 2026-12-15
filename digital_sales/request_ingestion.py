@@ -68,12 +68,14 @@ def private(source,sender,callback,update_id):
                 service.enqueue('notice',f'request:price_saved:{update_id}',chat_id,request=request,access=access,
                     payload=service.order_card(request))
             else:
-                from .services import save_draft
+                from .services import save_customer_draft
                 order=request.digital_order
-                order=save_draft(actor=user,order_id=order.pk,revision=order.revision,buyer_id=request.buyer_id,
+                order=save_customer_draft(actor=user,order_id=order.pk,revision=order.revision,buyer_id=request.buyer_id,
                     is_retail=request.is_retail,price=text)
-                request.order_revision=order.revision
-                request.revision+=1; request.save(update_fields=['revision','order_revision','updated_at'])
+                request.refresh_from_db()
+                if not order.sale_id and request.order_revision!=order.revision:
+                    request.order_revision=order.revision
+                    request.revision+=1; request.save(update_fields=['revision','order_revision','updated_at'])
             session.price_request=None; session.expires_at=None; session.save()
             service.notify_staff(request)
             return True
@@ -113,7 +115,11 @@ def private(source,sender,callback,update_id):
             request.state='linked' if request.digital_order_id else 'sent'
             request.revision+=1; request.save(update_fields=['state','revision','updated_at'])
             AuditEvent.objects.create(actor=user,kind='request_change_checked',detail=f'request={request.pk}')
-            service.notify_staff(request)
+            if request.digital_order_id and not request.is_retail:
+                from .request_matching import refresh
+                refresh(request,actor=user)
+            else:
+                service.notify_staff(request)
         elif action=='price':
             service.check_binding(request)
             if not service.can_price_before_send(request) and (not request.digital_order_id or request.digital_order.sale_id):
@@ -132,7 +138,7 @@ def private(source,sender,callback,update_id):
             order=request.digital_order
             if not order.sale_id and order.revision!=request.order_revision:
                 from .request_matching import refresh
-                refresh(request,actor=user)
+                refresh(request,actor=user,allow_auto_complete=False)
                 raise ValidationError('Данные или цена изменились. Проверьте обновлённую карточку и подтвердите ещё раз.')
             # Проверяем выдачу до проведения денег. Повтор уже завершённой Sale идемпотентен.
             if not order.sale_id:
@@ -171,7 +177,7 @@ def ingest(update):
     if not isinstance(text,str):text=source.get('caption')
     if not isinstance(text,str): return False
     command=text.strip().split(' ',1)[0]
-    addressed=command.split('@',1)[1] if '@' in command else ''
+    addressed=command.split('@',1)[1] if command.startswith('/') and '@' in command else ''
     if addressed and addressed.casefold()!=DigitalBot.objects.get(pk=1).username.casefold(): return False
     new_order=bool(re.fullmatch(r'/new_order(?:@[A-Za-z0-9_]+)?',command)) or text.strip().casefold()=='новый заказ'
     if new_order and not update.get('edited_message'):

@@ -556,6 +556,9 @@ def supply_cancel(request, pk):
 def product_autocomplete(request):
     query = request.GET.get("q", "").strip()
     context = request.GET.get("context", "").strip()
+    retail_only = request.user.is_shop_worker
+    if retail_only and context != "sale":
+        raise PermissionDenied
     context_permissions = {
         "trip_sale": ("sales.create_sale",),
         "supply": ("supplies.add_supply", "supplies.edit_accepted_supply"),
@@ -678,6 +681,15 @@ def product_autocomplete(request):
         values = barcode_values(item)
         return next((value for value in values if value == query), values[0] if values else "")
 
+    def sale_prices(item):
+        if context not in {"sale", "trip_sale"}:
+            return None
+        prices = {"retail": f"{item.avito_price:.2f}" if item.avito_price is not None else None}
+        if not retail_only:
+            prices["wholesale"] = f"{item.wholesale_price:.2f}" if item.wholesale_price is not None else None
+            prices["yandex_market"] = f"{item.yandex_market_price:.2f}" if item.yandex_market_price is not None else None
+        return prices
+
     results = [{
         "type": "cd", "id": item.pk,
         "label": f"CD — {item.name} — {item.platform.name}", "available": cd_available.get(item.pk, 0),
@@ -695,11 +707,7 @@ def product_autocomplete(request):
         "can_set_weight": request.user.is_superuser or request.user.has_perm("catalog.change_cd_weight"),
         "cost": f"{item.cost:.2f}" if include_cost else None,
         "wholesale_price": f"{item.wholesale_price:.2f}" if include_wholesale and item.wholesale_price is not None else None,
-        "prices": {
-            "retail": f"{item.avito_price:.2f}" if item.avito_price is not None else None,
-            "wholesale": f"{item.wholesale_price:.2f}" if item.wholesale_price is not None else None,
-            "yandex_market": f"{item.yandex_market_price:.2f}" if item.yandex_market_price is not None else None,
-        } if context in {"sale", "trip_sale"} else None,
+        "prices": sale_prices(item),
     } for item in cds]
     results.extend({
         "type": "tech", "id": item.pk,
@@ -716,13 +724,9 @@ def product_autocomplete(request):
         "can_set_weight": request.user.is_superuser or request.user.has_perm("catalog.change_tech_weight"),
         "cost": f"{item.cost:.2f}" if include_cost else None,
         "wholesale_price": f"{item.wholesale_price:.2f}" if include_wholesale and item.wholesale_price is not None else None,
-        "prices": {
-            "retail": f"{item.avito_price:.2f}" if item.avito_price is not None else None,
-            "wholesale": f"{item.wholesale_price:.2f}" if item.wholesale_price is not None else None,
-            "yandex_market": f"{item.yandex_market_price:.2f}" if item.yandex_market_price is not None else None,
-        } if context in {"sale", "trip_sale"} else None,
+        "prices": sale_prices(item),
     } for item in tech)
-    if context == "sale" and not exact_refresh:
+    if context == "sale" and not exact_refresh and not retail_only:
         from catalog.models import SystemProduct
         for product in SystemProduct.objects.select_related("barcode_entry"):
             entry = getattr(product, "barcode_entry", None)

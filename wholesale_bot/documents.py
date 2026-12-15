@@ -9,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from openpyxl import load_workbook
+from catalog.models import CD, Tech
 from price.excel import (generate_wholesale_price_xlsx, import_wholesale_price_to_sale,
                          MAIN_SHEET, safe_text, _load_uploaded_workbook, _quantity)
 from .models import PriceIssue
@@ -18,6 +19,15 @@ MAX_ROWS = 16000
 MAX_QUANTITY = 1000000
 ISSUE_SHEET = '_resource_opt'
 INVALID = 'Не удалось прочитать прайс. Скачайте файл из этого бота и изменяйте только количество товаров.'
+STALE_PRICE = 'Этот прайс устарел. Скачайте новый оптовый прайс и заполните его повторно.'
+
+
+class WholesaleStockUnavailable(ValidationError):
+    pass
+
+
+class WholesalePriceOutdated(ValidationError):
+    pass
 
 
 def open_safe(content):
@@ -126,8 +136,14 @@ def read_order(content, customer):
         issue = PriceIssue.objects.filter(pk=issue_id, customer=customer, partner_id=customer.partner_id,
             customer_revision=customer.revision, expires_at__gt=timezone.now()).first()
         if issue is None:
-            raise ValidationError('Этот прайс не соответствует вашему аккаунту или устарел. Скачайте новый именной прайс.')
+            raise WholesalePriceOutdated(STALE_PRICE)
         products = issue.manifest['products']
+        original_cells = issue.manifest['sheets'][MAIN_SHEET]['cells']
+        if MAIN_SHEET in wb and any(
+            _value(wb[MAIN_SHEET].cell(row['row'], 2)) != original_cells.get(f"B{row['row']}")
+            for row in products
+        ):
+            raise WholesalePriceOutdated(STALE_PRICE)
         if manifest(wb, products) != issue.manifest:
             raise ValidationError(INVALID)
         selected = []
@@ -148,13 +164,23 @@ def read_order(content, customer):
         wb.close()
 
 
+def check_current_prices(lines):
+    for kind, model in (('cd', CD), ('tech', Tech)):
+        selected = {row['product_id']: Decimal(row['original_price'])
+                    for row in lines if row['product_type'] == kind}
+        current = dict(model.objects.active().select_for_update().filter(pk__in=selected)
+                       .order_by('pk').values_list('pk', 'wholesale_price'))
+        if current != selected:
+            raise WholesalePriceOutdated(STALE_PRICE)
+
+
 def current_lines(intent):
     """Штатный импорт проверяет актуальные товары, склад, количества и цены; формат веба не меняется."""
     from sales.services import sale_stock_shortages
+    check_current_prices(intent.lines)
     shortages = sale_stock_shortages(warehouse_id=intent.issue.warehouse_id, lines=intent.lines)
     if shortages:
-        raise ValidationError([f"{row['name']}: запрошено {row['requested']} шт., доступно {row['available']} шт."
-                               for row in shortages])
+        raise WholesaleStockUnavailable(STALE_PRICE)
     source = BytesIO(bytes(intent.content))
     source.name = 'order.xlsx'
     warehouse, lines, customer = import_wholesale_price_to_sale(source, with_customer=True)

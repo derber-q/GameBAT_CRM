@@ -1,9 +1,16 @@
 {% load static %}
 {% if nav.market_notifications %}
-<aside class="market-alert-panel notification-state" id="market-order-alerts" data-feed-url="{% url 'sales:market_notifications' %}" data-sound-url="{% static 'audio/yandex-order-applepay.mp3' %}?v=20261116-1" data-pending-url="{% url 'sales:market_pending' %}">
+<aside class="market-alert-panel notification-state" id="market-order-alerts" data-order-alert-channel="market" data-alert-label="Яндекс Маркет" data-repeat-seconds="180" data-feed-url="{% url 'sales:market_notifications' %}" data-sound-url="{% static 'audio/yandex-order-applepay.mp3' %}?v=20261116-1" data-pending-url="{% url 'sales:market_pending' %}">
   <form data-market-csrf hidden>{% csrf_token %}</form>
   <span class="notification-audio-status" role="status" aria-live="polite" data-market-audio-status>Звук ещё не включён на этой странице.</span>
   <span role="status" aria-live="polite" data-market-feed-status></span>
+</aside>
+{% endif %}
+{% if nav.wholesale_notifications %}
+<aside class="market-alert-panel notification-state" id="wholesale-order-alerts" data-order-alert-channel="wholesale" data-alert-label="Оптовый бот" data-repeat-seconds="300" data-feed-url="{% url 'wholesale_bot:notification_status' %}" data-sound-url="{% static 'audio/yandex-new-order.mp3' %}?v=20261215-1">
+  <form data-wholesale-csrf hidden>{% csrf_token %}</form>
+  <span class="notification-audio-status" role="status" aria-live="polite" data-wholesale-audio-status>Звук ещё не включён на этой странице.</span>
+  <span role="status" aria-live="polite" data-wholesale-feed-status></span>
 </aside>
 {% endif %}
 {% if nav.avito_notifications %}

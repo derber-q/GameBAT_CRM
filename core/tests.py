@@ -170,7 +170,7 @@ class InternalPageSmokeTests(TestCase):
     def test_sound_icon_respects_notification_permissions_in_crm_and_admin(self):
         self.assertContains(self.client.get(reverse('admin:index')), 'data-notification-sound-enable', count=1)
         for app, codename, endpoint, engine in [
-            ('sales', 'view_sales', 'sales:incomplete', 'market-notifications.js?v=20261204-1'),
+            ('sales', 'view_sales', 'sales:incomplete', 'market-notifications.js?v=20261215-1'),
             ('integrations', 'view_avito_integration', 'integrations:avito', 'avito-alert-sound.js?v=20261116-1'),
         ]:
             with self.subTest(permission=codename):

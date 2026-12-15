@@ -215,7 +215,7 @@ class RequiredActionsTests(TestCase):
         response = self.client.get(reverse('integrations:avito'))
         self.assertContains(response, 'data-avito-counter')
         self.assertContains(response, 'js/avito-notifications.js?v=20261117-1')
-        self.assertContains(response, 'css/market-notifications.css?v=20261031-1')
+        self.assertContains(response, 'css/market-notifications.css?v=20261215-1')
         self.assertContains(response, 'js/notification-sound-controls.js?v=20261031-1')
         self.assertNotContains(response, 'data-market-counter')
 

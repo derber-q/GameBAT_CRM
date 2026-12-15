@@ -5,7 +5,7 @@ from django import forms
 
 from warehouse.form_defaults import SingleWarehouseInitialMixin
 from warehouse.models import Warehouse
-from .models import Sale
+from .models import SHOP_WORKER_PAYMENT_METHODS, Sale
 from .qr_payments import QR_FEE_RATES, RATE_SCALE, qr_payment_label
 from partners.customers import CustomerSelectionForm
 
@@ -25,8 +25,8 @@ class SaleCreateForm(SingleWarehouseInitialMixin, CustomerSelectionForm):
         label="Примечание", required=False, widget=forms.Textarea(attrs={"rows": 3}),
     )
 
-    def __init__(self, *args, imported_wholesale=False, imported_report=False, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(self, *args, imported_wholesale=False, imported_report=False, retail_only=False, **kwargs):
+        super().__init__(*args, include_customers=not retail_only, **kwargs)
         self.fields["price_type"].choices = [
             choice for choice in Sale.PriceType.choices
             if choice[0] not in {Sale.PriceType.CONSIGNMENT, Sale.PriceType.YANDEX_MARKET}
@@ -41,6 +41,15 @@ class SaleCreateForm(SingleWarehouseInitialMixin, CustomerSelectionForm):
             if method != Sale.PaymentMethod.BANK_CARD
             and (not (imported_wholesale or imported_report) or method not in QR_FEE_RATES)
         ]
+        if retail_only:
+            self.initial.update(sale_type=Sale.SaleType.RETAIL, price_type=Sale.PriceType.RETAIL)
+            self.fields["sale_type"].choices = [(Sale.SaleType.RETAIL, Sale.SaleType.RETAIL.label)]
+            self.fields["price_type"].choices = [(Sale.PriceType.RETAIL, "Розничная цена")]
+            self.fields["payment_method"].choices = [
+                (method, label) for method, label in self.fields["payment_method"].choices
+                if method in SHOP_WORKER_PAYMENT_METHODS
+            ]
+            self.fields["cash_received_amount"].help_text = "Пустое поле — сумма к оплате."
         if imported_wholesale:
             self.fields["warehouse"].disabled = True
             self.fields["price_type"].disabled = True

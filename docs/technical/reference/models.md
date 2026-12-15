@@ -4,7 +4,7 @@
 
 Справочник исходников и метаданных схемы, без рабочих записей/ключей. Перегенерация: `.venv/Scripts/python.exe scripts/build_technical_reference.py`.
 
-Конкретных собственных моделей: **204**.
+Конкретных собственных моделей: **205**.
 
 Метаданные моделей не показывают значения записей. `blank/null/editable` не заменяют ограничения формы, permissions и проверки сервиса. `on_delete=CASCADE` не означает разрешённое пользовательское удаление документа.
 
@@ -49,13 +49,14 @@ Permissions: [('access_admin_panel', 'Может входить в админи�
 | `phone_2` | CharField; null=False; blank=True; editable=True; max_length=40 | Телефон №2 |
 | `phone_3` | CharField; null=False; blank=True; editable=True; max_length=40 | Телефон №3 |
 | `telegram` | CharField; null=False; blank=True; editable=True; max_length=100 | Telegram |
+| `is_shop_worker` | BooleanField; null=False; blank=False; editable=True | Работник магазина |
 | `verification_document` | FileField; null=False; blank=True; editable=True; max_length=100 | Подтверждающий документ |
 | `groups` | ManyToManyField; null=False; blank=True; editable=True | группы → auth.Group |
 | `user_permissions` | ManyToManyField; null=False; blank=True; editable=True | права пользователя → auth.Permission |
 
 Permissions: [('view_user_document', 'Может просматривать подтверждающие документы'), ('reset_user_password', 'Может сбрасывать пароли пользователей')]. Стандартные: ('add', 'change', 'delete', 'view').
 
-Ограничения: `[]`; unique_together: `()`.
+Ограничения: `[<CheckConstraint: condition=(OR: ('is_shop_worker', False), (AND: ('is_staff', False), ('is_superuser', False))) name='accounts_shop_worker_without_admin_access'>]`; unique_together: `()`.
 
 ## `accounts.PermissionSetMetadata` — описание набора прав
 
@@ -440,6 +441,7 @@ Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 | `telegram` | CharField; null=False; blank=True; editable=True; max_length=100 | Telegram |
 | `address` | TextField; null=False; blank=True; editable=True | Адрес |
 | `platform` | OneToOneField; null=True; blank=True; editable=True | Площадка реализации → partners.SalesPlatform; on_delete=PROTECT |
+| `digital_buyer` | ForeignKey; null=True; blank=True; editable=True | Покупатель цифровых товаров → digital_sales.Buyer; on_delete=PROTECT |
 | `creditor` | OneToOneField; null=False; blank=False; editable=False | Кредиторский счёт → creditors.Creditor; on_delete=PROTECT |
 | `is_archived` | BooleanField; null=False; blank=False; editable=True | В архиве |
 | `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
@@ -2737,6 +2739,26 @@ StaffBotLink(id, access, token_hash, expires_at, used_at, created_at)
 | `expires_at` | DateTimeField; null=False; blank=False; editable=True | expires at |
 | `used_at` | DateTimeField; null=True; blank=True; editable=True | used at |
 | `created_at` | DateTimeField; null=False; blank=True; editable=False | created at |
+
+Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
+
+Ограничения: `[]`; unique_together: `[]`.
+
+## `telegram_bots.StaffPriceConversation` — staff price conversation
+
+Поиск и выбранный товар в личном диалоге CRM-бота.
+
+Таблица `telegram_bots_staffpriceconversation`; порядок `[]`.
+
+| Поле | Тип/параметры | Назначение/связь |
+| --- | --- | --- |
+| `access` | OneToOneField; null=False; blank=False; editable=True | access → telegram_bots.StaffBotAccess; on_delete=CASCADE |
+| `expires_at` | DateTimeField; null=False; blank=False; editable=True | expires at |
+| `search_token` | CharField; null=False; blank=True; editable=True; max_length=16 | search token |
+| `candidates` | JSONField; null=False; blank=False; editable=True | candidates |
+| `product_kind` | CharField; null=False; blank=True; editable=True; max_length=4 | product kind |
+| `product_id` | PositiveBigIntegerField; null=True; blank=False; editable=True | product id |
+| `rewards` | JSONField; null=False; blank=True; editable=True | rewards |
 
 Permissions: []. Стандартные: ('add', 'change', 'delete', 'view').
 

@@ -9,7 +9,15 @@ from django.db import transaction
 from .models import PermissionSetMetadata, User
 
 
-class CRMUserCreationForm(UserCreationForm):
+class CRMRoleFormMixin:
+    def clean(self):
+        data = super().clean()
+        if data.get("is_shop_worker") and data.get("is_administrator"):
+            self.add_error("is_shop_worker", "Выберите одну роль: работник магазина или администратор.")
+        return data
+
+
+class CRMUserCreationForm(CRMRoleFormMixin, UserCreationForm):
     is_administrator = forms.BooleanField(label="Администратор", required=False)
     groups = forms.ModelMultipleChoiceField(
         label="Наборы прав", queryset=Group.objects.all(), required=False,
@@ -24,7 +32,7 @@ class CRMUserCreationForm(UserCreationForm):
         model = User
         fields = (
             "username", "full_name", "phone_1", "phone_2", "phone_3", "email",
-            "telegram", "verification_document", "is_active", "is_administrator",
+            "telegram", "verification_document", "is_active", "is_administrator", "is_shop_worker",
             "groups", "user_permissions",
         )
 
@@ -38,7 +46,7 @@ class CRMUserCreationForm(UserCreationForm):
         return user
 
 
-class CRMUserUpdateForm(forms.ModelForm):
+class CRMUserUpdateForm(CRMRoleFormMixin, forms.ModelForm):
     is_administrator = forms.BooleanField(label="Администратор", required=False)
     groups = forms.ModelMultipleChoiceField(
         label="Наборы прав", queryset=Group.objects.all(), required=False,
@@ -53,7 +61,7 @@ class CRMUserUpdateForm(forms.ModelForm):
         model = User
         fields = (
             "username", "full_name", "phone_1", "phone_2", "phone_3", "email",
-            "telegram", "verification_document", "is_active", "is_administrator", "groups", "user_permissions",
+            "telegram", "verification_document", "is_active", "is_administrator", "is_shop_worker", "groups", "user_permissions",
         )
 
     def __init__(self, *args, **kwargs):

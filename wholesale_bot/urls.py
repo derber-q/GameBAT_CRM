@@ -1,8 +1,11 @@
 from django.urls import path
-from . import views
+from . import notification_views, views
 
 app_name = 'wholesale_bot'
 urlpatterns = [
+    path('pending-orders/', notification_views.pending, name='pending_orders'),
+    path('notifications/', notification_views.status, name='notification_status'),
+    path('notifications/<int:attention_id>/acknowledge/', notification_views.acknowledge, name='acknowledge'),
     path('service-state/', views.service_state, name='service_state'),
     path('', views.dashboard, name='dashboard'),
     path('configuration/', views.configuration, name='configuration'),

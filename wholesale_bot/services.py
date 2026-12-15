@@ -1,6 +1,5 @@
 """Авторизация и адаптер штатной продажи для внешнего покупателя."""
 from datetime import timedelta
-from decimal import Decimal
 import hashlib
 import json
 from django.contrib.auth import get_user_model
@@ -10,7 +9,7 @@ from django.utils import timezone
 from core.db_retry import retry_database_lock
 from sales.models import Sale
 from sales.services import create_sale
-from .models import BotConfig, Customer, OrderIntent, Delivery, Audit
+from .models import BotConfig, Customer, OrderIntent, Delivery, Audit, OrderAttention
 
 PAUSED_MESSAGE = ('⏸ Оптовый бот временно не принимает и не обрабатывает заказы.\n\n'
                   '💬 По вопросам заказа, наличия и оплаты обратитесь к администратору: @GameBAT_Store\n\n'
@@ -79,7 +78,7 @@ def active_customer(customer_id, *, revision=None):
 
 
 def enqueue(customer, key, *, text='', markup=None, intent=None, issue=None, public=False, document=None, filename=''):
-    # Полный список дефицитов/изменений не обрезается лимитом одного сообщения Telegram.
+    # Полный список покупок или изменений не обрезается лимитом одного сообщения Telegram.
     parts = []
     while len(text) > 3800:
         cut = text.rfind('\n', 0, 3800)
@@ -140,65 +139,46 @@ def _present(intent):
     customer = intent.customer
     prefix = f'w:{intent.pk.hex}:{intent.revision}'
     markup = {}
-    if intent.state == OrderIntent.State.PRICES:
-        old = sum(Decimal(row.get('previous_price', source['original_price'])) * row['quantity']
-                  for source, row in zip(intent.lines, intent.quote, strict=True))
-        new = sum(Decimal(row['price']) * row['quantity'] for row in intent.quote)
-        changes = [f"• {row['label']}: {row.get('previous_price', source['original_price'])} → {row['price']} ₽ × {row['quantity']}"
-                   for source, row in zip(intent.lines, intent.quote, strict=True)
-                   if Decimal(row.get('previous_price', source['original_price'])) != Decimal(row['price'])]
-        text = 'Обнаружено изменение цен.\n' + '\n'.join(changes)
-        text += f'\nВсего изменённых позиций: {len(changes)}.\nСтарая сумма: {old:.2f} ₽. Новая сумма: {new:.2f} ₽.'
-        markup = {'inline_keyboard': [[{'text': 'Подтвердить актуальные цены', 'callback_data': prefix + ':confirm'}],
-                                     [{'text': 'Отменить оформление', 'callback_data': prefix + ':cancel'}]]}
-    elif intent.state == OrderIntent.State.DUPLICATE:
+    if intent.state == OrderIntent.State.DUPLICATE:
         sale = intent.duplicate_of.sale
         text = f'Аналогичный файл уже оформлен: {sale.visible_id}' + (' (продажа отменена).' if sale.is_cancelled else '.')
         text += '\nСоздать отдельный новый заказ на тот же состав? Наличие и цены будут проверены заново.'
         markup = {'inline_keyboard': [[{'text': 'Создать повторный заказ', 'callback_data': prefix + ':repeat'}],
                                      [{'text': 'Отменить оформление', 'callback_data': prefix + ':cancel'}]]}
     elif intent.sale_id:
-        text = f'Заказ успешно создан: {intent.sale.visible_id}.\nПартнёр: {intent.sale.partner_name_snapshot}.\nСумма: {intent.sale.total_amount} ₽.\nОплата: наличные, постоплата. Ваш заказ передан в обработку.'
-        enqueue(customer, f'invoice:{intent.pk}', intent=intent)
+        # Номер продажи и документы уже поставлены в очередь при создании Sale.
+        return
     else:
         text = intent.error or 'Оформление отменено. Можно отправить новый файл.'
     enqueue(customer, f'intent:{intent.pk}:{intent.revision}', text=text, markup=markup, intent=intent)
 
 
-def _finish(intent, *, confirmed=False):
-    from .documents import current_lines
+def _finish(intent):
+    from .documents import WholesalePriceOutdated, WholesaleStockUnavailable, current_lines
     active_customer(intent.customer_id, revision=intent.customer_revision)
     _config, actor = operator()
     if intent.expires_at <= timezone.now():
         raise ValidationError('Расчёт устарел. Загрузите файл заново.')
     try:
         lines = current_lines(intent)
+    except WholesaleStockUnavailable as exc:
+        intent.state, intent.error = OrderIntent.State.SHORTAGE, exc.messages[0]
+    except WholesalePriceOutdated as exc:
+        intent.state, intent.error = OrderIntent.State.INVALID, exc.messages[0]
     except ValidationError as exc:
-        detail = '; '.join(exc.messages)
-        shortage = 'запрошено' in detail and 'доступно' in detail
-        intent.state = OrderIntent.State.SHORTAGE if shortage else OrderIntent.State.FAILED
-        intent.error = detail + ('\nИсправьте количества в Excel-файле и отправьте его повторно.'
-                                if shortage else '\nОформление не выполнено. Обратитесь к сотруднику ReSOURCE.')
+        intent.state = OrderIntent.State.FAILED
+        intent.error = '; '.join(exc.messages) + '\nОформление не выполнено. Обратитесь к сотруднику ReSOURCE.'
     else:
         quote = [{'price': row['unit_price'], 'quantity': row['quantity'], 'label': row['label']} for row in lines]
-        changed = any(Decimal(row['price']) != Decimal(source['original_price'])
-                      for source, row in zip(intent.lines, quote, strict=True))
-        quote_changed = [row['price'] for row in quote] != [row['price'] for row in intent.quote]
-        if (confirmed and quote_changed) or (not confirmed and changed):
-            for index, row in enumerate(quote):
-                row['previous_price'] = intent.quote[index]['price'] if confirmed else intent.lines[index]['original_price']
-            intent.state, intent.quote = OrderIntent.State.PRICES, quote
-        else:
-            # create_sale заново блокирует товар и проверяет stock. Сеть здесь не выполняется.
-            sale = create_sale(actor=actor, warehouse_id=intent.issue.warehouse_id,
-                price_type=Sale.PriceType.WHOLESALE, sale_type=Sale.SaleType.WHOLESALE,
-                payment_method=Sale.PaymentMethod.CASH_POSTPAY, partner_id=intent.partner_id,
-                lines=lines, creation_key=intent.pk, note=f'Telegram — оптовый бот ReSOURCE; заявка {intent.pk}')
-            intent.sale, intent.state, intent.quote = sale, OrderIntent.State.CREATED, quote
-            if confirmed:
-                intent.price_confirmed_at = timezone.now()
-            Audit.objects.create(customer=intent.customer, kind='sale_created', actor=actor,
-                                 detail=f'intent={intent.pk};sale={sale.pk}')
+        # create_sale заново блокирует товар и проверяет stock. Сеть здесь не выполняется.
+        sale = create_sale(actor=actor, warehouse_id=intent.issue.warehouse_id,
+            price_type=Sale.PriceType.WHOLESALE, sale_type=Sale.SaleType.WHOLESALE,
+            payment_method=Sale.PaymentMethod.CASH_POSTPAY, partner_id=intent.partner_id,
+            lines=lines, creation_key=intent.pk, note=f'Telegram — оптовый бот ReSOURCE; заявка {intent.pk}')
+        intent.sale, intent.state, intent.quote = sale, OrderIntent.State.CREATED, quote
+        OrderAttention.objects.get_or_create(sale=sale)
+        Audit.objects.create(customer=intent.customer, kind='sale_created', actor=actor,
+                             detail=f'intent={intent.pk};sale={sale.pk}')
     intent.revision += 1
     intent.save()
     _present(intent)
@@ -208,7 +188,7 @@ def _finish(intent, *, confirmed=False):
 @retry_database_lock
 @transaction.atomic
 def receive_order(*, customer_id, message_id, content):
-    from .documents import read_order, MAX_FILE
+    from .documents import check_current_prices, read_order, MAX_FILE
     require_accepting()
     customer = active_customer(customer_id)
     if not isinstance(content, bytes) or not 0 < len(content) <= MAX_FILE:
@@ -221,6 +201,7 @@ def receive_order(*, customer_id, message_id, content):
         expires_at=timezone.now() + timedelta(minutes=30))
     try:
         issue, lines = read_order(content, customer)
+        check_current_prices(lines)
     except ValidationError as exc:
         intent.state, intent.error = OrderIntent.State.INVALID, '; '.join(exc.messages)
         intent.save()
@@ -250,6 +231,13 @@ def confirm(*, customer_id, intent_id, revision, repeat=False, cancel=False):
     active_customer(customer.pk, revision=intent.customer_revision)
     if intent.sale_id:
         return intent
+    if intent.state == OrderIntent.State.PRICES and not repeat and not cancel:
+        from .documents import STALE_PRICE
+        intent.state, intent.error = OrderIntent.State.INVALID, STALE_PRICE
+        intent.revision += 1
+        intent.save(update_fields=['state', 'error', 'revision'])
+        _present(intent)
+        return intent
     if str(intent.revision) != str(revision) or intent.expires_at <= timezone.now():
         raise ValidationError('Расчёт уже изменён или истёк. Откройте актуальное сообщение либо отправьте файл заново.')
     if cancel and intent.state in (OrderIntent.State.PRICES, OrderIntent.State.DUPLICATE):
@@ -262,6 +250,4 @@ def confirm(*, customer_id, intent_id, revision, repeat=False, cancel=False):
             raise ValidationError('Повторное оформление уже обработано.')
         intent.repeat_allowed = True
         return _finish(intent)
-    if intent.state != OrderIntent.State.PRICES:
-        raise ValidationError('Заявка больше не ожидает подтверждения цен.')
-    return _finish(intent, confirmed=True)
+    raise ValidationError('Заявка больше не ожидает подтверждения.')

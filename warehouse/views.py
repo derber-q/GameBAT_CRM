@@ -127,7 +127,7 @@ def _warehouse_stock_groups(
     return list(cd_groups.items()), list(tech_groups.items())
 
 
-def global_stock_context(*, include_cd=True, include_tech=True, query="", filters=None):
+def global_stock_context(*, include_cd=True, include_tech=True, query="", filters=None, physical_only=False):
     warehouses = list(Warehouse.objects.all())
     cd_stocks = {
         (row.warehouse_id, row.cd_id): row.quantity
@@ -142,16 +142,16 @@ def global_stock_context(*, include_cd=True, include_tech=True, query="", filter
         WarehouseTransfer.Status.ASSEMBLED,
         WarehouseTransfer.Status.SHIPPED,
     )
-    cd_transit = dict(
+    cd_transit = {} if physical_only else dict(
         CDWarehouseTransferItem.objects.filter(transfer__status__in=active_statuses)
         .values_list("cd_id").annotate(total=Sum("quantity"))
     )
-    tech_transit = dict(
+    tech_transit = {} if physical_only else dict(
         TechWarehouseTransferItem.objects.filter(transfer__status__in=active_statuses)
         .values_list("tech_id").annotate(total=Sum("quantity"))
     )
-    cd_consignment = _totals(CDConsignmentStock, "cd")
-    tech_consignment = _totals(TechConsignmentStock, "tech")
+    cd_consignment = {} if physical_only else _totals(CDConsignmentStock, "cd")
+    tech_consignment = {} if physical_only else _totals(TechConsignmentStock, "tech")
 
     rows = []
     cd_groups = defaultdict(list)
@@ -204,6 +204,7 @@ def global_stock_context(*, include_cd=True, include_tech=True, query="", filter
             rows.append(row)
             tech_groups[product.product_type].append(row)
     return {
+        "physical_only": physical_only,
         "warehouses": warehouses,
         "rows": rows,
         "cd_groups": list(cd_groups.items()),
@@ -223,6 +224,7 @@ def global_stock(request):
         include_cd=full_access or request.user.has_perm("catalog.view_cd"),
         include_tech=full_access or request.user.has_perm("catalog.view_tech"),
         filters=filters,
+        physical_only=request.user.is_shop_worker,
     )
     context.update(filter_context)
     context["can_view_warehouse_details"] = (

@@ -153,7 +153,8 @@ def choose_result(pk,revision,access):
 
 @sensitive_variables()
 def client_result(request,text):
-    from .request_results import MONEY
+    from .request_results import MONEY,validate_account_provider
+    validate_account_provider(text)
     value=checked(str(text).strip())
     if not value:raise ValidationError('Сообщение для покупателя не должно быть пустым.')
     if any(ord(character)<32 and character not in '\n\r\t' for character in value):
@@ -180,6 +181,8 @@ def finish(pk,revision,access,*,mode,text=''):
     if draft.cost is None or draft.price is None or draft.stage not in ('choice','input_result'):
         raise ValidationError('Сначала проверьте суммы и выберите данные для покупателя.')
     request=draft.request;order=request.digital_order
+    if request.result_status=='supplier_error' and mode!='manual':
+        raise ValidationError('Отправьте правильные данные аккаунта одним сообщением.')
     if mode=='supplier':
         if not draft.encrypted_result or draft.result_mode!='supplier':raise ValidationError('Безопасные данные поставщика не распознаны. Введите данные вручную.')
         result=decrypt(draft.encrypted_result)

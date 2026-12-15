@@ -203,6 +203,29 @@ def save_draft(*, actor, order_id, revision, buyer_id, price, is_retail=False):
 
 @retry_database_lock
 @transaction.atomic
+def save_customer_draft(*, actor, order_id, revision, buyer_id, price, is_retail=False):
+    """Ручной ввод цены в боте или CRM может завершить уже выполненную оптовую заявку."""
+    from .request_models import CustomerRequest
+    from . import request_matching,request_service
+
+    request=CustomerRequest.objects.select_for_update().filter(digital_order_id=order_id).first()
+    order=save_draft(actor=actor,order_id=order_id,revision=revision,buyer_id=buyer_id,price=price,is_retail=is_retail)
+    if (request and not request.is_retail and request_matching.profile_compatible(request,order)
+            and request.state not in ('changed','cancelled','completed') and order.goods_received
+            and request_service.config()):
+        try:
+            with transaction.atomic():
+                request_service.check_binding(request)
+                request_matching.refresh(request,actor=actor)
+        except (ValidationError,PermissionDenied):
+            # Цена остаётся в черновике, если текущих прав или данных недостаточно для автооформления.
+            pass
+        order.refresh_from_db()
+    return order
+
+
+@retry_database_lock
+@transaction.atomic
 def select_buyer(*, actor, order_id, revision, buyer_id=None, is_retail=False):
     actor = require(actor, 'digital_sales.create_digital_sales', 'sales.create_sale')
     order = DigitalOrder.objects.select_for_update().get(pk=order_id)
@@ -279,7 +302,7 @@ def confirm_order(*, actor, order_id, revision, complete_immediately=False):
         warehouse=None, price_type=Sale.PriceType.RETAIL, payment_method=Sale.PaymentMethod.BANK_CARD,
         order_status=Sale.OrderStatus.DELIVERED, payment_status=Sale.PaymentStatus.UNPAID,
         total_amount=money(order.price, positive=True), created_by=actor, creation_key=order.creation_key,
-        note=f'Цифровой заказ №{order.pk}', partner=None if order.is_retail else order.buyer.partner,
+        note=f'Цифровой заказ №{order.pk}', partner=None if order.is_retail else order.buyer.partner_for_sale(),
         partner_name_snapshot=order.customer_display_name)
     sale.visible_id = f'SALE-{sale.pk:06d}'
     sale.full_clean()

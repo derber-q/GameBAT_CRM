@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% block title %}Оповещения оптового бота · ReSOURCE{% endblock %}
+{% block body_class %}responsive-crm-page{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <h1>Оповещения оптового бота</h1>
+  {% if perms.sales.view_sales %}<a class="button button-secondary" href="{% url 'sales:incomplete' %}">Незавершённые продажи</a>{% endif %}
+</div>
+<ol class="market-attention-list" data-wholesale-attention-list>
+  {% for row in orders %}
+  <li class="panel market-attention-card market-order-unacknowledged" data-wholesale-attention="{{ row.id }}">
+    <strong>{{ row.label }}</strong>
+    {% if row.detail_url %}<a href="{{ row.detail_url }}">{{ row.detail_label|default:"Открыть продажу" }}</a>{% endif %}
+    {% if row.ack_url %}
+    <form method="post" action="{{ row.ack_url }}" data-wholesale-ack>
+      {% csrf_token %}<button class="button" type="submit">Заказ принят</button>
+    </form>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+<p class="help-text" role="status" data-wholesale-pending-empty {% if orders %}hidden{% endif %}>Нет новых заказов и заявок.</p>
+<p class="error-text" role="status" data-wholesale-ack-error></p>
+{% endblock %}

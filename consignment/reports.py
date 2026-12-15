@@ -69,7 +69,7 @@ def current_report_rows(*, platform_id, rows, actor):
 
 
 @transaction.atomic
-def import_report(*, upload, platform_id, actor):
+def import_report(*, upload, platform_id, actor, bot_scope=None):
     if upload.size > 10 * 1024 * 1024:
         raise ValidationError('Размер отчёта превышает 10 МБ.')
     try:
@@ -88,6 +88,8 @@ def import_report(*, upload, platform_id, actor):
         manifest = unsign_report(token)
         if manifest.get('version') != 1 or manifest['platform_id'] != platform_id:
             raise ValidationError('Отчёт относится к другой площадке или имеет неподдерживаемый формат.')
+        if bot_scope is not None and manifest.get('bot_scope') != bot_scope:
+            raise ValidationError('Отчёт не относится к вашему аккаунту. Скачайте новый отчёт в этом боте.')
         UUID(manifest['report_id'])
         if Sale.objects.filter(consignment_report_id=manifest['report_id']).exists():
             raise ValidationError('По этому отчёту уже создана продажа. Повторное списание запрещено.')
@@ -124,7 +126,7 @@ def import_report(*, upload, platform_id, actor):
 
 
 @transaction.atomic
-def create_report_sale(*, actor, draft, **kwargs):
+def create_report_sale(*, actor, draft, delivered=False, **kwargs):
     from sales.services import create_sale
     platform = SalesPlatform.objects.select_for_update().get(pk=draft['platform_id'])
     existing = Sale.objects.filter(consignment_report_id=draft['report_id']).first()
@@ -147,5 +149,9 @@ def create_report_sale(*, actor, draft, **kwargs):
         kwargs.update(partner_id=linked.pk, partner_name='')
     sale = create_sale(actor=actor, **kwargs)
     sale.consignment_platform, sale.consignment_report_id = platform, draft['report_id']
-    sale.save(update_fields=('consignment_platform', 'consignment_report_id'))
+    fields = ['consignment_platform', 'consignment_report_id']
+    if delivered:
+        sale.order_status = Sale.OrderStatus.DELIVERED
+        fields.extend(('order_status', 'updated_at'))
+    sale.save(update_fields=fields)
     return sale

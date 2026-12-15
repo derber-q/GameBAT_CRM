@@ -8,6 +8,7 @@ from django.utils import timezone
 from .models import BotConfig, Customer, Event, Delivery, Audit
 from .services import (active_customer, enqueue, confirm, receive_order, require_accepting,
                        PAUSED_MESSAGE, RESUMED_MESSAGE)
+from . import customer_tools
 
 PRICE = 'Скачать оптовый прайс'
 AUTHORIZE = 'Авторизоваться'
@@ -18,8 +19,12 @@ def menu(customer, *, accepting=None):
         accepting = BotConfig.objects.filter(pk=1).values_list('accepting_orders', flat=True).first()
     if accepting is False:
         return {'remove_keyboard': True}
-    label = PRICE if customer.status == Customer.Status.AUTHORIZED else AUTHORIZE
-    return {'keyboard': [[{'text': label}]],
+    labels = [AUTHORIZE]
+    if customer.status == Customer.Status.AUTHORIZED and customer.partner_id and not customer.partner.is_archived:
+        labels = [PRICE, customer_tools.PURCHASES, customer_tools.BALANCE]
+        if customer.partner.platform_id:
+            labels.append(customer_tools.REPORT)
+    return {'keyboard': [[{'text': label}] for label in labels],
             'resize_keyboard': True, 'is_persistent': True}
 
 
@@ -90,7 +95,7 @@ def process_event(event, client):
             confirm(customer_id=customer.pk, intent_id=parts[1], revision=parts[2],
                     cancel=parts[3] == 'cancel', repeat=parts[3] == 'repeat')
         elif payload.get('document'):
-            from .documents import MAX_FILE
+            from .documents import MAX_FILE, open_safe
             active_customer(customer.pk)
             file = payload['document']
             if (not str(file.get('file_name') or '').lower().endswith('.xlsx')
@@ -98,7 +103,21 @@ def process_event(event, client):
                     or not isinstance(file.get('file_id'), str) or len(file['file_id']) > 512):
                 raise ValidationError('Отправьте XLSX из этого бота размером не больше 5 МБ.')
             content = client.download(file['file_id'])
-            receive_order(customer_id=customer.pk, message_id=payload['message_id'], content=content)
+            workbook = open_safe(content)
+            try:
+                report = customer_tools.REPORT_SHEET in workbook.sheetnames
+            finally:
+                workbook.close()
+            if report:
+                customer_tools.receive_report(customer_id=customer.pk, event_id=event.pk, content=content)
+            else:
+                receive_order(customer_id=customer.pk, message_id=payload['message_id'], content=content)
+        elif payload.get('text') == customer_tools.REPORT:
+            customer_tools.issue_report(customer_id=customer.pk, event_id=event.pk)
+        elif payload.get('text') == customer_tools.PURCHASES:
+            customer_tools.send_open_purchases(customer_id=customer.pk, event_id=event.pk)
+        elif payload.get('text') == customer_tools.BALANCE:
+            customer_tools.request_balance(customer_id=customer.pk, event_id=event.pk)
         elif payload.get('text') == AUTHORIZE:
             with transaction.atomic():
                 require_accepting()
@@ -142,7 +161,8 @@ def claim_delivery():
     pending = Delivery.objects.select_for_update().filter(state='pending')
     if not config.accepting_orders:
         # Уведомления и накладные уже созданных продаж не блокируются паузой.
-        pending = pending.filter(Q(key__startswith='service:') | Q(requires_authorization=False) | Q(intent__sale__isnull=False))
+        pending = pending.filter(Q(key__startswith='service:') | Q(requires_authorization=False)
+                                 | Q(intent__sale__isnull=False) | Q(sale__isnull=False))
     row = pending.order_by('pk').first()
     if row:
         # Отзыв или перепривязка блокируют ранее подготовленные частные документы.
@@ -169,11 +189,12 @@ def deliver_one(client):
     try:
         config = BotConfig.objects.get(pk=1)
         if (not config.accepting_orders and row.requires_authorization
-                and not row.key.startswith('service:') and not (row.intent_id and row.intent.sale_id)):
+                and not row.key.startswith('service:') and not row.sale_id and not (row.intent_id and row.intent.sale_id)):
             row.state, row.error = 'pending', 'service_paused'
             row.save(update_fields=['state', 'error'])
             return
-        if row.intent_id and row.intent.sale_id and row.intent.sale.is_cancelled:
+        sale = row.sale if row.sale_id else row.intent.sale if row.intent_id else None
+        if sale and sale.is_cancelled:
             row.state, row.error = 'cancelled', 'sale_cancelled'
             row.save(update_fields=['state', 'error'])
             return
@@ -184,7 +205,11 @@ def deliver_one(client):
             row.save(update_fields=['filename', 'document'])
         if row.requires_authorization:
             try:
-                active_customer(row.customer_id, revision=row.customer_revision)
+                customer = active_customer(row.customer_id, revision=row.customer_revision)
+                if sale and sale.partner_id != customer.partner_id:
+                    raise ValidationError('Покупатель продажи изменился.')
+                if row.key.startswith('consignment-file:') and row.key.rsplit(':', 1)[-1] != str(customer.partner.platform_id):
+                    raise ValidationError('Площадка реализации изменилась.')
             except ValidationError:
                 row.state, row.error = 'cancelled', 'authorization_changed'
                 row.save(update_fields=['state', 'error'])
@@ -199,7 +224,12 @@ def deliver_one(client):
             else:
                 row.markup = price_markup()
             row.save(update_fields=['text', 'markup'])
-        if row.document is not None:
+        if row.key.startswith('customer-balance:') and row.requires_authorization:
+            client.message(row.customer.telegram_id, customer_tools.balance_text(customer.partner))
+        elif row.sale_id:
+            from .sale_delivery import send_sale_files
+            send_sale_files(client, row)
+        elif row.document is not None:
             payload = {'chat_id': row.customer.telegram_id, 'caption': row.text[:900]}
             if row.markup:
                 payload['reply_markup'] = json.dumps(row.markup)

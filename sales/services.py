@@ -19,7 +19,7 @@ from warehouse.services import normalise_product_lines
 from warehouse.storage_services import clear_storage_locations_if_zero
 from warehouse.valuation import warehouse_owned_quantity, weighted_warehouse_cost
 from .commissions import calculate_avito_commission, calculate_avito_commissions
-from .models import Sale, SaleCDItem, SaleTechItem, SaleCustomItem
+from .models import SHOP_WORKER_PAYMENT_METHODS, Sale, SaleCDItem, SaleTechItem, SaleCustomItem
 from .qr_payments import QR_FEE_RATES, qr_payment_fee
 from partners.customers import resolve_customer
 from .partner_payments import money, payment_values, record_settlement, reverse_settlement, resolve_payment_partner
@@ -191,17 +191,20 @@ def _prepare_custom_line(line, *, sale_type):
     return values
 
 
-def _sale_product_lines(lines):
+def _sale_product_lines(lines, *, allow_adjustments=True):
     """Сохраняет строки продажи; складской normalizer вызывается отдельно для каждой."""
     prepared = []
     for source in lines:
         line = normalise_product_lines([source])[0]
         try:
-            discount = Decimal(str(source.get("unit_discount") or 0)).quantize(CENT, rounding=ROUND_HALF_UP)
+            adjustment = Decimal(str(source.get("unit_discount") or 0))
+            discount = adjustment.quantize(CENT, rounding=ROUND_HALF_UP)
         except (InvalidOperation, TypeError, ValueError) as exc:
             raise ValidationError("Укажите корректную скидку или доплату.") from exc
         if not discount.is_finite():
             raise ValidationError("Укажите корректную скидку или доплату.")
+        if not allow_adjustments and adjustment != 0:
+            raise ValidationError("Работнику магазина недоступны скидки и доплаты к цене товара.")
         line.update(unit_discount=discount, note=str(source.get("line_note") or "").strip(),
                     item_id=source.get("item_id"))
         prepared.append(line)
@@ -356,6 +359,14 @@ def _create_sale(
     partner_id=None, partner_name="", settlement_confirmation="", _direct_rows=None, _prepaid=Decimal('0.00'),
 ):
     """Списывает локальный stock и для наличной продажи в той же транзакции проводит кассу."""
+    if getattr(actor, "is_shop_worker", False) and (
+        sale_type != Sale.SaleType.RETAIL or price_type != Sale.PriceType.RETAIL
+        or external_prices is not None or _direct_rows is not None
+        or any(line.get("product_type") not in {"cd", "tech"} for line in lines)
+    ):
+        raise ValidationError("Работнику магазина доступны розничные продажи товаров со склада.")
+    if getattr(actor, "is_shop_worker", False) and payment_method not in SHOP_WORKER_PAYMENT_METHODS:
+        raise ValidationError("Работник магазина может оформить продажу только с полной оплатой сразу.")
     if sale_type == Sale.SaleType.DIGITAL or payment_method == Sale.PaymentMethod.BANK_CARD:
         raise ValidationError('Цифровые продажи создаются через баланс цифровых продаж.')
     fingerprint = ""
@@ -394,7 +405,7 @@ def _create_sale(
         raise ValidationError("Системные позиции нельзя оформлять как реализацию или внешний заказ.")
     if not product_lines and not custom_prepared and not consignment_lines:
         raise ValidationError("Добавьте хотя бы один товар, позицию реализации или произвольную позицию.")
-    prepared = _sale_product_lines(product_lines)
+    prepared = _sale_product_lines(product_lines, allow_adjustments=not getattr(actor, "is_shop_worker", False))
     try:
         warehouse = Warehouse.objects.select_for_update().get(pk=warehouse_id)
     except Warehouse.DoesNotExist as exc:

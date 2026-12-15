@@ -48,6 +48,18 @@ class StaffBotLink(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class StaffPriceConversation(models.Model):
+    """Поиск и выбранный товар в личном диалоге CRM-бота."""
+
+    access = models.OneToOneField(StaffBotAccess, primary_key=True, on_delete=models.CASCADE)
+    expires_at = models.DateTimeField()
+    search_token = models.CharField(max_length=16, blank=True)
+    candidates = models.JSONField(default=list)
+    product_kind = models.CharField(max_length=4, blank=True)
+    product_id = models.PositiveBigIntegerField(null=True)
+    rewards = models.JSONField(default=dict, db_default={}, blank=True)
+
+
 class StaffBotUpdate(models.Model):
     bot = models.ForeignKey(StaffBot, on_delete=models.CASCADE)
     update_id = models.BigIntegerField()

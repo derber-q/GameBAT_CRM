@@ -41,6 +41,8 @@ def exchange_rates(request):
 
 @login_required
 def home(request):
+    if request.user.is_shop_worker:
+        return redirect("sales:create")
     destinations = (
         (("sales.view_sales",), "sales:list"),
         (("catalog.view_nomenclature",), "nomenclature:list"),

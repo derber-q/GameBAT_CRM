@@ -114,10 +114,22 @@ def handle(source,sender,callback,update_id):
             page=int(raw_page)
             clear_inputs(access)
             send(access,update_id,'list',listing(access,page));return True
-        if data.startswith('dm:open:'):
+        if data.startswith(('dm:open:','dm:correct:')):
             request_id=data.split(':')[-1]
             if not request_id.isascii() or not request_id.isdecimal() or len(request_id)>19:raise ValueError
             draft=manual.open_draft(int(request_id),access)
+            if data.startswith('dm:correct:'):
+                if draft.request.result_status!='supplier_error':
+                    raise ValidationError('Откройте актуальную карточку: данные заказа уже изменились.')
+                if draft.price is None or draft.cost is None:
+                    show_card(draft,access,update_id)
+                    raise ValidationError('Сначала укажите итоговую цену покупателя и себестоимость.')
+                draft.stage='input_result';draft.revision+=1;draft.save()
+                send(access,update_id,'correct_data',{'text':
+                    'Ошибка со стороны PanYan. Пришлите правильные данные аккаунта одним сообщением. '
+                    'После отправки будет создана и завершена продажа, данные будут переданы покупателю. '
+                    '/cancel — отменить ввод.'},draft.request)
+                return True
             show_card(draft,access,update_id);return True
         if not callback:
             draft=ManualRequestDraft.objects.filter(access=access,state='open',
